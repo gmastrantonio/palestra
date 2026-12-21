@@ -1,7 +1,7 @@
 // Service worker: l'app funziona offline.
 // Strategia "stale-while-revalidate": risponde subito dalla cache e, se c'è rete,
 // aggiorna la cache in background (al successivo avvio vedi la versione nuova).
-const CACHE = 'palestra-v5-1';
+const CACHE = 'palestra-v6';
 const ASSETS = [
   './',
   './index.html',
@@ -27,8 +27,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      // la cache dell'anteprima (sottocartella anteprima/) non è nostra: non toccarla
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && !k.startsWith('palestra-anteprima')).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

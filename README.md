@@ -73,13 +73,16 @@ formattazione, note, foglio ALIMENTAZIONE.
 ## Più programmi (N°1, N°2, … N°15)
 
 Puoi importare tutti i programmi del coach, anche quelli vecchi e in qualsiasi ordine: ognuno resta
-salvato con le sue schede e il suo file. Il numero viene letto dal nome del file ("PROGRAMMA N°15" → 15)
+salvato con le sue schede e il suo file. **Si possono selezionare più file insieme**: sull'iPhone, nel selettore
+tocca **Seleziona** in alto a destra, scegli i file e poi **Apri**. Prima dell'import compare l'elenco ordinato per numero,
+con la data di inizio di ognuno; i file che non si leggono vengono indicati e saltati. Il numero viene letto dal nome del file ("PROGRAMMA N°15" → 15)
 e decide l'ordine, dal più vecchio al più recente.
 
 - **Programma in uso**: lo scegli in **Dati → Programmi → Usa questo** oppure dal menu in cima ad **Allena**.
   Importando un programma più vecchio di quello in uso, l'app non cambia programma (puoi deciderlo con la spunta).
-- **Date**: per le ripetizioni già annotate serve il lunedì della settimana 1. Se hai già caricato altri programmi,
-  l'app lo stima dai vicini (es. N°14 = 4 settimane prima del N°15): controllalo, soprattutto se ci sono state pause.
+- **Date**: per le ripetizioni già annotate serve il lunedì della settimana 1 di ogni programma. L'app le stima
+  in catena (N°14 = 4 settimane prima del N°15, N°13 = 4 prima del N°14, …); il più recente parte dalle settimane già
+  annotate. Controllale, soprattutto se ci sono state pause: se ne correggi una, le altre stimate si aggiornano.
 - **Progressi**: i grafici uniscono tutti i programmi in ordine di data, con una linea tratteggiata dove inizia ognuno;
   il menu *Programma* mostra un programma solo. Lo **Storico** è diviso per programma.
 - Gli esercizi sono riconosciuti per nome: se il coach scrive un nome in modo diverso, risulta un esercizio nuovo.

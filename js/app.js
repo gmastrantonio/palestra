@@ -422,9 +422,10 @@ function renderData() {
 
     <h2>Importa da Excel</h2>
     <div class="card stack">
-      <p class="small muted">Carica i programmi del coach (foglio ALLENAMENTO con i blocchi GIORNO 1, 2, …), anche tutti: ognuno resta salvato
-      con il suo numero (N°1, N°2, …) e scegli tu quale usare. Puoi caricare anche un backup esportato da questa app.</p>
-      <label class="btn primary block">Scegli file Excel<input type="file" accept=".xlsx,.xls,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden data-act="file"></label>
+      <p class="small muted">Carica i programmi del coach (foglio ALLENAMENTO con i blocchi GIORNO 1, 2, …): puoi selezionarne <b>più di uno insieme</b>
+      (sull'iPhone tocca <i>Seleziona</i> nel selettore). Ognuno resta salvato con il suo numero (N°1, N°2, …) e scegli tu quale usare.
+      Puoi caricare anche un backup esportato da questa app (da solo).</p>
+      <label class="btn primary block">Scegli file Excel<input type="file" multiple accept=".xlsx,.xls,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden data-act="file"></label>
       ${p ? previewHTML(p) : ''}
     </div>
 
@@ -446,14 +447,18 @@ function renderData() {
   $view.querySelectorAll('[data-coach]').forEach((b) => (b.onclick = () => exportCoach(b.dataset.coach)));
   $view.querySelectorAll('[data-delprog]').forEach((b) => (b.onclick = () => deleteProgram(b.dataset.delprog)));
   if (p) {
+    const keepScroll = (fn) => { const y = window.scrollY; fn(); renderData(); window.scrollTo(0, y); };
     $view.querySelector('[data-act=confirm]').onclick = applyImport;
     $view.querySelector('[data-act=discard]').onclick = () => { state.pending = null; renderData(); };
-    const d = $view.querySelector('[data-act=w1]');
-    if (d) d.onchange = (e) => (p.week1 = e.target.value);
+    $view.querySelectorAll('[data-w1]').forEach((d) => (d.onchange = () => keepScroll(() => {
+      const it = p.items[+d.dataset.w1];
+      if (d.value) { it.week1 = mondayOf(d.value); it.manual = true; } else it.manual = false;
+      estimateDates(p); // ricalcola le date ancora stimate
+    })));
     const h = $view.querySelector('[data-act=hist]');
-    if (h) h.onchange = (e) => (p.withHistory = e.target.checked);
+    if (h) h.onchange = () => keepScroll(() => (p.withHistory = h.checked));
     const a = $view.querySelector('[data-act=active]');
-    if (a) a.onchange = (e) => (p.makeActive = e.target.checked);
+    if (a) a.onchange = () => (p.makeActive = a.checked);
   }
   showPersist();
 }
@@ -486,20 +491,47 @@ function programsHTML() {
     nella colonna della settimana (1 = K, 2 = L, 3 = M, 4 = N). Il numero tra parentesi indica le celle da scrivere.</p></div>`;
 }
 
-// Lunedì della settimana 1 proposto per un programma: quello già salvato, oppure stimato dai programmi vicini
-function guessWeek1(r) {
-  const same = state.programs.find((p) => p.id === r.program);
-  if (same?.week1) return { date: same.week1, how: 'data già salvata per questo programma' };
-  const known = state.programs.filter((p) => p.week1 && p.number != null && p.id !== r.program);
-  if (r.number != null && known.length) {
-    const prev = known.filter((p) => p.number < r.number).sort(byNumber).pop();
-    const next = known.filter((p) => p.number > r.number).sort(byNumber)[0];
-    if (prev && (!next || r.number - prev.number <= next.number - r.number)) {
-      return { date: addDays(prev.week1, 7 * (prev.weeks || 4) * (r.number - prev.number)), how: `stimata: dopo ${progLabel(prev)}` };
-    }
-    if (next) return { date: addDays(next.week1, -7 * (r.weeks || 4) * (next.number - r.number)), how: `stimata: prima di ${progLabel(next)}` };
+// Lunedì della settimana 1 di ogni programma da importare. Punti fermi: programmi già caricati con una data
+// e date scritte a mano; gli altri vengono stimati in catena dal vicino più prossimo
+// (es. N°14 = 4 settimane prima del N°15, N°13 = 4 prima del N°14, …).
+function estimateDates(p) {
+  const inBatch = new Set(p.items.map((it) => it.result.program));
+  const anchors = state.programs.filter((x) => x.week1 && x.number != null && !inBatch.has(x.id))
+    .map((x) => ({ n: x.number, week1: x.week1, weeks: x.weeks || 4, label: progLabel(x) }));
+  const hasSaved = anchors.length > 0;
+  const todo = [];
+  for (const it of p.items) {
+    const r = it.result;
+    const saved = state.programs.find((x) => x.id === r.program)?.week1;
+    if (it.manual) it.how = 'scritta da te';
+    else if (saved) { it.week1 = saved; it.how = 'già salvata'; }
+    else { todo.push(it); continue; }
+    if (r.number != null) anchors.push({ n: r.number, week1: it.week1, weeks: r.weeks || 4, label: 'N°' + r.number });
   }
-  return { date: mondayWeeksAgo(r.logWeeks || 2), how: '' };
+  for (const it of todo.filter((x) => x.result.number == null)) { it.week1 = mondayWeeksAgo(it.result.logWeeks || 2); it.how = 'senza numero: controlla'; }
+  const rest = todo.filter((x) => x.result.number != null);
+  const numbered = p.items.filter((x) => x.result.number != null);
+  const last = numbered.length ? numbered.reduce((a, b) => (b.result.number > a.result.number ? b : a)) : null;
+  if (!hasSaved && last && rest.includes(last)) {
+    // nessun programma già salvato: il più recente è quello in corso, iniziato da tante settimane quante quelle annotate
+    // (resta ancorato a oggi anche se correggi a mano la data di un programma più vecchio)
+    last.week1 = mondayWeeksAgo(last.result.logWeeks || 2); last.how = 'stimata dalle settimane annotate';
+    anchors.push({ n: last.result.number, week1: last.week1, weeks: last.result.weeks || 4, label: 'N°' + last.result.number });
+    rest.splice(rest.indexOf(last), 1);
+  }
+  while (rest.length) {
+    let best = null;
+    for (const it of rest) for (const a of anchors) {
+      const d = Math.abs(it.result.number - a.n);
+      if (!best || d < best.d) best = { it, a, d };
+    }
+    const { it, a } = best;
+    const n = it.result.number;
+    it.week1 = n > a.n ? addDays(a.week1, 7 * a.weeks * (n - a.n)) : addDays(a.week1, -7 * (it.result.weeks || 4) * (a.n - n));
+    it.how = `stimata: ${n > a.n ? 'dopo' : 'prima di'} ${a.label}`;
+    anchors.push({ n, week1: it.week1, weeks: it.result.weeks || 4, label: 'N°' + n });
+    rest.splice(rest.indexOf(it), 1);
+  }
 }
 
 async function deleteProgram(id) {
@@ -523,95 +555,136 @@ function newImported(sessions) {
 }
 
 function previewHTML(p) {
-  const r = p.result;
-  if (r.kind === 'backup') {
+  if (p.kind === 'backup') {
+    const r = p.result;
     return `<div class="card" style="background:var(--surface2)"><b>Backup dell'app</b>
-      <div class="small muted">${r.workouts.length} schede · ${r.exercises.length} esercizi · ${r.sessions.length} sessioni</div>
+      <div class="small muted">${r.programs.length} programmi · ${r.exercises.length} esercizi · ${r.sessions.length} sessioni</div>
       <p class="small" style="color:var(--danger)">Il ripristino sostituisce tutti i dati attuali.</p>
       <div class="row"><button class="btn" data-act="discard">Annulla</button><button class="btn primary grow" data-act="confirm">Ripristina</button></div></div>`;
   }
-  const existing = state.programs.find((x) => x.id === r.program);
+  const n = p.items.length;
+  const hist = p.items.reduce((t, it) => t + newImported(it.result.sessions).length, 0);
+  const skipped = p.items.reduce((t, it) => t + it.result.sessions.length - newImported(it.result.sessions).length, 0);
+  const newest = p.items.filter((it) => it.result.number != null).sort((a, b) => b.result.number - a.result.number)[0] || p.items[n - 1];
+  const rows = p.items.map((it, k) => {
+    const r = it.result;
+    const ses = newImported(r.sessions).length;
+    const existing = state.programs.some((x) => x.id === r.program);
+    return `<div class="imp">
+      <div class="row"><div class="prog-n">${esc(progLabel(r.program))}</div>
+        <div class="grow" style="min-width:0"><b>${esc(r.program)}</b>
+        <div class="small muted ellipsis">${esc(it.fileName)}</div>
+        <div class="small muted">${r.workouts.length} schede${p.withHistory ? ` · ${ses} sessioni` : ''}${existing ? ' · <span style="color:var(--accent)">già caricato: aggiorno</span>' : ''}</div></div></div>
+      ${p.withHistory && ses ? `<div class="row" style="margin-top:6px"><span class="small grow">Inizio <span class="muted">(${esc(it.how)})</span></span>
+        <input type="date" class="field date-sm" data-w1="${k}" value="${it.week1}"></div>` : ''}
+    </div>`;
+  }).join('');
   return `<div class="card stack" style="background:var(--surface2)">
-    <div><b>${esc(r.program)}</b>${r.number != null ? ` <span class="pill">${esc(progLabel(r.program))}</span>` : ''}<div class="small muted">${esc(p.fileName)}</div></div>
-    ${existing ? '<p class="small">Questo programma è già caricato: verranno aggiornate schede e file del coach. Lo storico resta.</p>' : ''}
-    ${r.number == null ? '<p class="small" style="color:var(--danger)">Nel nome del file non trovo il numero del programma (es. "PROGRAMMA N°15"): verrà messo in fondo all\'elenco.</p>' : ''}
-    <div class="small">${r.workouts.map((w) => `${esc(w.name)}: ${w.items.length} esercizi`).join('<br>')}</div>
-    ${newImported(r.sessions).length ? `
-      <label class="row small"><input type="checkbox" data-act="hist" ${p.withHistory ? 'checked' : ''} style="width:22px;height:22px">
-        Importa anche le ripetizioni già annotate (${newImported(r.sessions).length} sessioni${r.sessions.length > newImported(r.sessions).length
-          ? `; ${r.sessions.length - newImported(r.sessions).length} già registrate nell'app, saltate` : ''})</label>
-      <div><label class="lbl">Lunedì della settimana 1 (serve a datare lo storico)</label>
-      <input type="date" class="field" data-act="w1" value="${p.week1}">
-      ${p.week1How ? `<div class="small muted" style="margin-top:4px">Data ${esc(p.week1How)}: controlla che sia giusta.</div>` : ''}</div>` : ''}
-    ${state.program && state.program !== r.program ? `
+    <b>${n === 1 ? '1 programma da importare' : `${n} programmi da importare`}</b>
+    ${p.errors.length ? `<div class="small" style="color:var(--danger)">${p.errors.map((e) => `Non importato: ${esc(e.fileName)} — ${esc(e.msg)}`).join('<br>')}</div>` : ''}
+    <div class="imp-list">${rows}</div>
+    ${p.withHistory && p.items.some((it) => newImported(it.result.sessions).length)
+      ? `<p class="small muted">"Inizio" è il lunedì della settimana 1 e serve a datare le ripetizioni già annotate. Le date stimate si basano
+        sui programmi vicini (4 settimane l'uno): controllale, soprattutto se ci sono state pause. Se ne correggi una, le altre stimate si aggiornano.</p>` : ''}
+    ${hist || skipped ? `<label class="row small"><input type="checkbox" data-act="hist" ${p.withHistory ? 'checked' : ''} style="width:22px;height:22px">
+      Importa anche le ripetizioni già annotate (${hist} sessioni${skipped ? `; ${skipped} già registrate nell'app, saltate` : ''})</label>` : ''}
+    ${state.program && !p.items.every((it) => it.result.program === state.program) ? `
       <label class="row small"><input type="checkbox" data-act="active" ${p.makeActive ? 'checked' : ''} style="width:22px;height:22px">
-        Usalo come programma in uso (ora: ${esc(activeProgram()?.name || state.program)})</label>` : ''}
-    <div class="row"><button class="btn" data-act="discard">Annulla</button><button class="btn primary grow" data-act="confirm">Importa</button></div>
+        Usa ${esc(newest.result.program)} come programma in uso (ora: ${esc(activeProgram()?.name || state.program)})</label>` : ''}
+    <div class="row"><button class="btn" data-act="discard">Annulla</button>
+      <button class="btn primary grow" data-act="confirm">${n === 1 ? 'Importa' : `Importa ${n} programmi`}</button></div>
   </div>`;
 }
 
 async function onFile(ev) {
-  const file = ev.target.files[0];
-  if (!file) return;
-  try {
-    const result = await Excel.read(file);
-    const pending = { result, fileName: file.name, withHistory: true, week1: mondayWeeksAgo(result.logWeeks || 2), makeActive: true };
-    if (result.kind === 'coach') {
-      const g = guessWeek1(result);
-      pending.week1 = g.date; pending.week1How = g.how;
-      // di norma si passa al nuovo programma solo se è il più recente
-      const newest = Math.max(-1, ...state.programs.filter((x) => x.id !== result.program).map((x) => x.number ?? -1));
-      pending.makeActive = !state.program || state.program === result.program || result.number == null || result.number >= newest;
+  const files = [...ev.target.files];
+  ev.target.value = '';
+  if (!files.length) return;
+  if (files.length > 1) toast(`Lettura di ${files.length} file…`);
+  const items = [], errors = [];
+  let backup = null;
+  for (const file of files) {
+    try {
+      const result = await Excel.read(file);
+      if (result.kind === 'backup') { backup = { kind: 'backup', result, fileName: file.name }; continue; }
+      const dup = items.findIndex((it) => it.result.program === result.program);
+      if (dup >= 0) { errors.push({ fileName: items[dup].fileName, msg: `stesso programma di ${file.name}, tengo quest'ultimo` }); items.splice(dup, 1); }
+      items.push({ result, fileName: file.name, week1: '', how: '', manual: false });
+    } catch (e) {
+      console.error(e);
+      errors.push({ fileName: file.name, msg: e.message });
     }
-    state.pending = pending;
-  } catch (e) {
-    console.error(e);
-    alert('Non riesco a leggere il file: ' + e.message);
-    state.pending = null;
   }
+  if (backup && files.length > 1) {
+    alert('Un backup va ripristinato da solo: selezionalo senza altri file.');
+    state.pending = null; return renderData();
+  }
+  if (backup) { state.pending = backup; return renderData(); }
+  if (!items.length) {
+    alert('Non riesco a leggere ' + (errors.length > 1 ? 'i file' : 'il file') + ':\n' + errors.map((e) => `${e.fileName}: ${e.msg}`).join('\n'));
+    state.pending = null; return renderData();
+  }
+  items.sort((a, b) => (a.result.number ?? 1e9) - (b.result.number ?? 1e9));
+  const p = { kind: 'coach', items, errors, withHistory: true };
+  estimateDates(p);
+  // di norma si passa al programma importato più recente solo se è più recente di quelli già caricati
+  const top = Math.max(-1, ...items.map((it) => it.result.number ?? -1));
+  const newestOld = Math.max(-1, ...state.programs.filter((x) => !items.some((it) => it.result.program === x.id)).map((x) => x.number ?? -1));
+  p.makeActive = !state.program || top >= newestOld;
+  state.pending = p;
   renderData();
 }
 
 async function applyImport() {
-  const { result: r, withHistory, week1, makeActive, fileName } = state.pending;
+  const p = state.pending;
   const ALL = ['exercises', 'programs', 'workouts', 'sessions', 'meta'];
-  if (r.kind === 'backup') {
+  let msg = 'Import completato ✅';
+  if (p.kind === 'backup') {
+    const r = p.result;
     if (!confirm('Sostituire tutti i dati con quelli del backup?')) return;
     await DB.run(ALL, (t) => {
       ALL.forEach((n) => t.objectStore(n).clear());
       r.exercises.forEach((e) => t.objectStore('exercises').put(e));
-      r.programs.forEach((p) => {
+      r.programs.forEach((x) => {
         // un backup senza il file del coach non deve cancellare quello che c'è già
-        const old = state.programs.find((x) => x.id === p.id);
-        t.objectStore('programs').put(p.coach || !old?.coach ? p : { ...p, coach: old.coach });
+        const old = state.programs.find((o) => o.id === x.id);
+        t.objectStore('programs').put(x.coach || !old?.coach ? x : { ...x, coach: old.coach });
       });
       r.sessions.forEach((s) => t.objectStore('sessions').put(s));
       t.objectStore('meta').put({ key: 'program', value: r.program });
     });
   } else {
-    const sessions = withHistory ? Excel.assignDates(structuredClone(newImported(r.sessions)), week1) : [];
-    const prog = {
-      id: r.program, name: r.program, number: r.number, weeks: r.weeks,
+    const exercises = new Map();
+    const programs = [], sessions = [];
+    for (const it of p.items) {
+      const r = it.result;
+      const old = state.programs.find((x) => x.id === r.program);
       // senza storico la data non è stata mostrata: si tiene quella già salvata, se c'è
-      week1: withHistory ? week1 : state.programs.find((x) => x.id === r.program)?.week1 || week1,
-      workouts: r.workouts.map((w) => ({ ...w, program: r.program })),
-      coach: { name: fileName, data: r.original, layout: r.layout }, importedAt: Date.now(),
-    };
-    await DB.run(['exercises', 'programs', 'sessions', 'meta'], (t) => {
-      const exStore = t.objectStore('exercises');
-      r.exercises.forEach((e) => {
-        const old = state.exercises.get(e.id) || {};
-        exStore.put({ ...old, ...Object.fromEntries(Object.entries(e).filter(([, v]) => v !== '')) });
+      const week1 = p.withHistory ? it.week1 : old?.week1 || it.week1;
+      if (p.withHistory) sessions.push(...Excel.assignDates(structuredClone(newImported(r.sessions)), week1));
+      programs.push({
+        id: r.program, name: r.program, number: r.number, weeks: r.weeks, week1,
+        workouts: r.workouts.map((w) => ({ ...w, program: r.program })),
+        coach: { name: it.fileName, data: r.original, layout: r.layout }, importedAt: Date.now(),
       });
-      t.objectStore('programs').put(prog);
+      for (const e of r.exercises) {
+        const prev = exercises.get(e.id) || state.exercises.get(e.id) || {};
+        exercises.set(e.id, { ...prev, ...Object.fromEntries(Object.entries(e).filter(([, v]) => v !== '')) });
+      }
+    }
+    const newest = p.items.filter((it) => it.result.number != null).sort((a, b) => b.result.number - a.result.number)[0] || p.items[p.items.length - 1];
+    await DB.run(['exercises', 'programs', 'sessions', 'meta'], (t) => {
+      exercises.forEach((e) => t.objectStore('exercises').put(e));
+      programs.forEach((x) => t.objectStore('programs').put(x));
       sessions.forEach((s) => t.objectStore('sessions').put(s));
-      if (makeActive || !state.program) t.objectStore('meta').put({ key: 'program', value: r.program });
+      if (p.makeActive || !state.program) t.objectStore('meta').put({ key: 'program', value: newest.result.program });
     });
+    if (programs.length > 1) msg = `${programs.length} programmi importati ✅`;
   }
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   state.pending = null;
   await loadAll();
-  toast('Import completato ✅');
+  toast(msg);
   renderData();
 }
 

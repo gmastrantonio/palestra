@@ -171,3 +171,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .grp { display: flex; align-items: center; gap: 8px; margin: 18px 2px 8px; font-weight: 700; font-size: 14px;
   color: var(--muted, #9aa1ad); text-transform: uppercase; letter-spacing: .03em; }
 .grp:first-child { margin-top: 2px; }
+/* import di più programmi */
+.imp-list { display: flex; flex-direction: column; }
+.imp { padding: 10px 0; }
+.imp + .imp { border-top: 1px solid var(--line); }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field.date-sm { width: auto; min-height: 42px; padding: 0 10px; font-size: 16px; }
