@@ -172,6 +172,7 @@ const Excel = (() => {
     const exercises = sheet('Esercizi').map((r) => ({
       id: exId(r.Esercizio), name: clean(r.Esercizio), target: clean(r.Target), execution: String(r.Esecuzione || '').trim(),
       ...(/^s/i.test(clean(r.Bilanciere)) ? { barbell: true } : /^n/i.test(clean(r.Bilanciere)) ? { barbell: false } : {}),
+      ...(r['Peso bilanciere (kg)'] !== '' && Number.isFinite(num(r['Peso bilanciere (kg)'])) ? { barWeight: num(r['Peso bilanciere (kg)']) } : {}),
     })).filter((e) => e.name);
 
     // Programmi (backup recenti); i backup della prima versione hanno un solo programma, in Info
@@ -302,7 +303,8 @@ const Excel = (() => {
     const nWeeks = Math.max(4, ...workouts.flatMap((w) => w.items.map((i) => i.weeks.length)));
     const weekCols = Array.from({ length: nWeeks }, (_, k) => 'Settimana ' + (k + 1));
     add('Esercizi', exercises.map((e) => ({ Esercizio: e.name, Target: e.target, Esecuzione: e.execution,
-      Bilanciere: e.barbell == null ? '' : e.barbell ? 'sì' : 'no' })), ['Esercizio', 'Target', 'Esecuzione', 'Bilanciere']);
+      Bilanciere: e.barbell == null ? '' : e.barbell ? 'sì' : 'no', 'Peso bilanciere (kg)': e.barWeight ?? '' })),
+      ['Esercizio', 'Target', 'Esecuzione', 'Bilanciere', 'Peso bilanciere (kg)']);
     add('Schede', workouts.flatMap((w) => w.items.map((it, i) => {
       const row = { Programma: w.program, 'ID scheda': w.id, Scheda: w.name, Ordine: i + 1, Esercizio: it.name };
       weekCols.forEach((c, k) => (row[c] = it.weeks[k] || ''));

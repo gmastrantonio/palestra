@@ -287,16 +287,46 @@ function barHTML(list) {
   return `<div class="bar"><span class="bar-end"></span>${list.map((p) =>
     `<span class="plate p${String(p).replace('.', '_')}">${fmtKg(p)}</span>`).join('')}<span class="bar-sleeve"></span></div>`;
 }
-function platesHTML(total) {
+function platesHTML(total, bar) {
   if (total == null) return '<p class="muted small">Scrivi un peso.</p>';
-  const r = Plates.perSide(total);
-  if (!r) return `<p class="muted small">${fmtKg(total)} kg è meno del bilanciere (${Plates.BAR} kg).</p>`;
-  const txt = (r.list.length ? `Per lato: <b>${r.list.map(fmtKg).join(' + ')}</b>` : '<b>Solo bilanciere</b>') + (r.rest ? ` <span class="muted">(${fmtKg(r.loaded)} kg)</span>` : '');
-  return `${r.list.length ? barHTML(r.list) : ''}<p>${txt}</p>
-    ${r.rest ? `<p class="warn small">${fmtKg(total)} kg non si fa esatto con questi dischi: puoi fare <b>${fmtKg(r.loaded)}</b> o <b>${fmtKg(r.loaded + 5)} kg</b>.</p>` : ''}`;
+  const r = Plates.perSide(total, bar);
+  if (!r) return `<p class="muted small">${fmtKg(total)} kg è meno del bilanciere (${fmtKg(bar)} kg).</p>`;
+  const txt = r.list.length ? `Per lato: <b>${r.list.map(fmtKg).join(' + ')}</b>` : '<b>Solo bilanciere</b>';
+  return `${r.rounded ? `<p class="warn small">${fmtKg(total)} kg non si fa esatto: arrotondato a <b>${fmtKg(r.loaded)} kg</b>.</p>` : ''}
+    ${r.list.length ? barHTML(r.list) : ''}<p>${txt}</p>`;
 }
 
-function openPlates(e) {
+const BAR_CHOICES = [20, 15, 10];
+async function saveBarWeight(e, kg) {
+  const ex = { ...(state.exercises.get(e.exId) || { id: e.exId, name: e.name }), barWeight: kg };
+  state.exercises.set(e.exId, ex);
+  await DB.put('exercises', ex);
+}
+
+function openPlates(e, askBar = false) {
+  const sheet = document.getElementById('sheet');
+  const bar = state.exercises.get(e.exId)?.barWeight;
+  const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+  const head = (sub) => `<div class="row"><div class="grow"><h3>Dischi da caricare</h3><div class="muted small">${esc(e.name)}${sub}</div></div>
+      <button class="btn sm" data-close aria-label="Chiudi">✕</button></div>`;
+  sheet.hidden = false;
+  sheet.onclick = (ev) => { if (ev.target === sheet || ev.target.closest('[data-close]')) close(); };
+
+  // la prima volta (o con "cambia") chiede quanto pesa il bilanciere di questo esercizio
+  if (bar == null || askBar) {
+    sheet.innerHTML = `<div class="sheet-card" role="dialog" aria-modal="true" aria-label="Peso del bilanciere">${head('')}
+      <p>Quanto pesa il bilanciere che usi per questo esercizio?</p>
+      <div class="seg">${BAR_CHOICES.map((k) => `<button data-bar="${k}" class="${bar === k ? 'on' : ''}">${k} kg</button>`).join('')}</div>
+      <label class="lbl">Altro peso (kg)</label>
+      <div class="row"><input class="field grow" inputmode="decimal" data-bar-in placeholder="es. 12,5" value="${bar != null && !BAR_CHOICES.includes(bar) ? String(bar).replace('.', ',') : ''}">
+      <button class="btn primary" data-bar-ok>Salva</button></div>
+      <p class="muted small">Lo ricordo per questo esercizio; puoi cambiarlo quando vuoi.</p></div>`;
+    const pick = async (kg) => { if (!(kg >= 0)) return toast('Scrivi il peso del bilanciere'); await saveBarWeight(e, kg); openPlates(e); };
+    sheet.querySelectorAll('[data-bar]').forEach((b) => (b.onclick = () => pick(+b.dataset.bar)));
+    sheet.querySelector('[data-bar-ok]').onclick = () => pick(toNum(sheet.querySelector('[data-bar-in]').value));
+    return;
+  }
+
   // serie consecutive con lo stesso peso in un solo gruppo
   const groups = [];
   e.sets.forEach((st, i) => {
@@ -305,22 +335,18 @@ function openPlates(e) {
     const g = groups[groups.length - 1];
     if (g && g.w === w && g.to === i - 1) g.to = i; else groups.push({ w, from: i, to: i });
   });
-  const sheet = document.getElementById('sheet');
   sheet.innerHTML = `<div class="sheet-card" role="dialog" aria-modal="true" aria-label="Dischi da caricare">
-    <div class="row"><div class="grow"><h3>Dischi da caricare</h3><div class="muted small">${esc(e.name)} · bilanciere ${Plates.BAR} kg</div></div>
-      <button class="btn sm" data-close aria-label="Chiudi">✕</button></div>
+    ${head(` · bilanciere ${fmtKg(bar)} kg <button class="link" data-bar-change>cambia</button>`)}
     ${groups.map((g) => `<div class="pl-group"><div class="pl-title"><b>${fmtKg(g.w)} kg</b>
-      <span class="muted small">serie ${g.from === g.to ? g.from + 1 : `${g.from + 1}–${g.to + 1}`}</span></div>${platesHTML(g.w)}</div>`).join('')
+      <span class="muted small">serie ${g.from === g.to ? g.from + 1 : `${g.from + 1}–${g.to + 1}`}</span></div>${platesHTML(g.w, bar)}</div>`).join('')
       || '<p class="muted small">Nessun peso scritto nelle serie.</p>'}
     <label class="lbl">Calcola un altro peso (kg)</label>
     <input class="field" inputmode="decimal" data-pl-in value="${groups[0] ? String(groups[0].w).replace('.', ',') : ''}" placeholder="es. 60">
-    <div data-pl-out>${platesHTML(groups[0]?.w ?? null)}</div>
+    <div data-pl-out>${platesHTML(groups[0]?.w ?? null, bar)}</div>
     <p class="muted small">Dischi: 2,5 · 5 · 10 · 20 kg e un solo 25 kg per lato.</p>
   </div>`;
-  sheet.hidden = false;
-  const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
-  sheet.onclick = (ev) => { if (ev.target === sheet || ev.target.closest('[data-close]')) close(); };
-  sheet.querySelector('[data-pl-in]').oninput = (ev) => { sheet.querySelector('[data-pl-out]').innerHTML = platesHTML(toNum(ev.target.value)); };
+  sheet.querySelector('[data-bar-change]').onclick = () => openPlates(e, true);
+  sheet.querySelector('[data-pl-in]').oninput = (ev) => { sheet.querySelector('[data-pl-out]').innerHTML = platesHTML(toNum(ev.target.value), bar); };
 }
 
 let saveTimer;
@@ -363,7 +389,7 @@ function renderSession() {
         </div>
         <details><summary>Note ed esecuzione</summary>
           <textarea class="field" data-act="note" data-e="${ei}" placeholder="Note su questo esercizio">${esc(e.note)}</textarea>
-          <label class="check"><input type="checkbox" data-act="barbell" data-e="${ei}" ${isBarbell(e.exId, e.name) ? 'checked' : ''}> Esercizio con bilanciere da 20 kg (mostra i dischi)</label>
+          <label class="check"><input type="checkbox" data-act="barbell" data-e="${ei}" ${isBarbell(e.exId, e.name) ? 'checked' : ''}> Esercizio con bilanciere (mostra i dischi)</label>
           ${info.execution ? `<p class="info">${esc(info.execution)}</p>` : ''}
           ${e.refText ? `<p class="muted small">Riferimento coach: ${esc(e.refText)}</p>` : ''}
         </details>
