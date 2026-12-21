@@ -1,0 +1,742 @@
+// Palestra PWA: interfaccia e logica.
+const state = {
+  tab: 'train',
+  program: '',       // id del programma in uso (es. "PROGRAMMA N°15")
+  programs: [],      // tutti i programmi importati, dal più vecchio al più recente
+  exercises: new Map(),
+  workouts: [],
+  sessions: [],
+  draft: null,
+  coach: null,       // file Excel del coach (copia originale + posizioni delle celle)
+  pending: null,     // import in attesa di conferma
+  progressEx: null,  // esercizio selezionato nei progressi
+  progressProg: 'all', // programma mostrato nei progressi ('all' = tutti)
+  openSession: null, // sessione espansa nello storico
+  preStart: null,    // scheda scelta, prima di iniziare
+};
+
+const $view = document.getElementById('view');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const fmtDate = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
+const toNum = (s) => { const n = parseFloat(String(s).replace(',', '.')); return Number.isFinite(n) ? n : null; };
+const fmtKg = (n) => (n == null ? '–' : (Math.round(n * 10) / 10).toLocaleString('it-IT'));
+const byDateDesc = (a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id));
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2600);
+}
+
+const byNumber = (a, b) => (a.number ?? 1e9) - (b.number ?? 1e9) || (a.importedAt || 0) - (b.importedAt || 0);
+const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const mondayOf = (iso) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+const activeProgram = () => state.programs.find((p) => p.id === state.program) || null;
+// "N°15" per i programmi numerati, altrimenti il nome
+function progLabel(nameOrProg) {
+  const p = typeof nameOrProg === 'string' ? state.programs.find((x) => x.id === nameOrProg) : nameOrProg;
+  const n = p ? p.number : Excel.programNumber(nameOrProg);
+  return n != null ? 'N°' + n : (p ? p.name : nameOrProg) || '—';
+}
+
+async function loadAll() {
+  let programs = await DB.all('programs');
+  if (!programs.length) programs = await migrateV1();
+  const [ex, se] = await Promise.all([DB.all('exercises'), DB.all('sessions')]);
+  state.exercises = new Map(ex.map((e) => [e.id, e]));
+  state.sessions = se.sort(byDateDesc);
+  state.programs = programs.sort(byNumber);
+  let active = (await DB.getMeta('program')) || '';
+  if (!programs.some((p) => p.id === active)) active = programs.length ? programs[programs.length - 1].id : '';
+  state.program = active;
+  const p = activeProgram();
+  state.workouts = p ? [...p.workouts].sort((a, b) => a.order - b.order) : [];
+  state.coach = p?.coach ? { ...p.coach, program: p.id } : null;
+  state.draft = (await DB.getMeta('draft')) || null;
+  document.getElementById('programName').textContent = p ? p.name : '';
+}
+
+// Dalla prima versione (un solo programma: schede in "workouts", file del coach in meta)
+async function migrateV1() {
+  const wo = await DB.all('workouts');
+  if (!wo.length) return [];
+  const name = (await DB.getMeta('program')) || 'Programma';
+  const coach = await DB.getMeta('coachFile');
+  const first = (await DB.all('sessions')).filter((s) => s.imported && s.program === name).map((s) => s.date).sort()[0];
+  const p = {
+    id: name, name, number: Excel.programNumber(name), workouts: wo.map((w) => ({ ...w, program: name })),
+    coach: coach ? { name: coach.name, data: coach.data, layout: coach.layout } : null,
+    week1: first ? mondayOf(first) : '', weeks: Math.max(4, ...wo.flatMap((w) => w.items.map((i) => i.weeks.length))),
+    importedAt: coach?.importedAt || Date.now(),
+  };
+  await DB.run(['programs', 'workouts', 'meta'], (t) => {
+    t.objectStore('programs').put(p);
+    t.objectStore('workouts').clear();
+    t.objectStore('meta').delete('coachFile');
+  });
+  return [p];
+}
+
+async function useProgram(id) {
+  await DB.setMeta('program', id);
+  await loadAll();
+  toast('In uso: ' + (activeProgram()?.name || id));
+  render();
+}
+
+// ---------- calcoli ----------
+function lastEntry(exId, excludeId) {
+  for (const s of state.sessions) {
+    if (s.id === excludeId) continue;
+    const e = s.entries.find((x) => x.exId === exId);
+    if (e && e.sets.length) return { session: s, entry: e };
+  }
+  return null;
+}
+const setsText = (sets) => sets.map((s) => `${s.reps}${s.note ? `(${s.note.replace('+', '')})` : ''}${s.weight != null ? '×' + fmtKg(s.weight) : ''}`).join(' · ');
+const entryMax = (e) => Math.max(...e.sets.filter((s) => s.reps > 0 && s.weight != null).map((s) => s.weight), -Infinity);
+const entryVolume = (e) => e.sets.reduce((v, s) => v + (s.weight || 0) * (s.reps || 0), 0);
+const nWeeks = (w) => Math.max(1, ...w.items.map((i) => i.weeks.length));
+
+function suggestWeek(w) {
+  const done = state.sessions.filter((s) => s.workoutName === w.name && (!state.program || s.program === state.program));
+  if (!done.length) return 1;
+  const next = (done[0].week || 0) + 1;
+  return next > nWeeks(w) ? 1 : next;
+}
+
+// ---------- navigazione ----------
+const TITLES = { train: 'Allenamento', progress: 'Progressi', history: 'Storico', data: 'Dati' };
+function go(tab) {
+  state.tab = tab;
+  document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  document.getElementById('title').textContent = TITLES[tab];
+  render();
+  window.scrollTo(0, 0);
+}
+document.querySelector('.tabbar').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-tab]');
+  if (b) go(b.dataset.tab);
+});
+
+function render() {
+  $view.onclick = null; $view.oninput = null;
+  ({ train: renderTrain, progress: renderProgress, history: renderHistory, data: renderData })[state.tab]();
+}
+
+// ---------- ALLENA ----------
+function renderTrain() {
+  if (state.draft) return renderSession();
+  if (!state.workouts.length) {
+    $view.innerHTML = `<div class="empty"><div class="big">🏋️</div><p>Nessuna scheda caricata.</p>
+      <button class="btn primary" data-act="to-data">Importa il programma Excel</button></div>`;
+    $view.querySelector('[data-act]').onclick = () => go('data');
+    return;
+  }
+  if (state.preStart) return renderPreStart();
+  const picker = state.programs.length > 1 ? `<label class="lbl">Programma</label>
+    <select class="field" data-act="prog">${[...state.programs].reverse().map((p) =>
+      `<option value="${esc(p.id)}" ${p.id === state.program ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+    <div style="height:14px"></div>` : '';
+  $view.innerHTML = `${picker}<p class="muted small">Scegli la scheda di oggi</p><div class="big-list">${state.workouts.map((w) => {
+    const last = state.sessions.find((s) => s.workoutName === w.name);
+    return `<button class="big-choice" data-w="${esc(w.id)}">
+      <div><div class="name">${esc(w.name)}</div>
+      <div class="muted small">${w.items.length} esercizi · prossima: sett. ${suggestWeek(w)}${last ? ' · ultima ' + fmtDate(last.date) : ''}</div></div>
+      <span class="chev">›</span></button>`;
+  }).join('')}</div>`;
+  const sel = $view.querySelector('[data-act=prog]');
+  if (sel) sel.onchange = () => useProgram(sel.value);
+  $view.querySelectorAll('[data-w]').forEach((b) => (b.onclick = () => {
+    const w = state.workouts.find((x) => x.id === b.dataset.w);
+    state.preStart = { workoutId: w.id, week: suggestWeek(w), date: todayISO() };
+    render();
+  }));
+}
+
+function renderPreStart() {
+  const p = state.preStart;
+  const w = state.workouts.find((x) => x.id === p.workoutId);
+  const weeks = nWeeks(w);
+  $view.innerHTML = `
+    <button class="btn sm" data-act="back">‹ Schede</button>
+    <h2>${esc(w.name)}</h2>
+    ${w.note ? `<p class="muted small">${esc(w.note)}</p>` : ''}
+    <label class="lbl">Settimana del programma</label>
+    <div class="seg">${Array.from({ length: weeks }, (_, k) => `<button data-week="${k + 1}" class="${p.week === k + 1 ? 'on' : ''}">${k + 1}</button>`).join('')}</div>
+    <div style="height:12px"></div>
+    <label class="lbl">Data</label>
+    <input type="date" class="field" value="${p.date}" data-act="date">
+    <div style="height:14px"></div>
+    <div class="card">${w.items.map((it) => {
+      const last = lastEntry(it.exId);
+      return `<div style="padding:6px 0"><b>${esc(it.name)}</b>
+        <div class="small"><span class="pill acc">${esc(it.weeks[p.week - 1] || '—')}</span>
+        ${last ? `<span class="muted"> ultima: ${esc(setsText(last.entry.sets))}</span>` : ''}</div></div>`;
+    }).join('')}</div>
+    <div style="height:14px"></div>
+    <button class="btn primary block" data-act="start">Inizia allenamento</button>`;
+  $view.querySelector('[data-act=back]').onclick = () => { state.preStart = null; render(); };
+  $view.querySelector('[data-act=date]').onchange = (e) => (p.date = e.target.value || todayISO());
+  $view.querySelectorAll('[data-week]').forEach((b) => (b.onclick = () => { p.week = +b.dataset.week; render(); }));
+  $view.querySelector('[data-act=start]').onclick = () => startSession(w, p.week, p.date);
+}
+
+async function startSession(w, week, date) {
+  const entries = w.items.map((it) => {
+    const prescr = it.weeks[week - 1] || it.weeks[it.weeks.length - 1] || '';
+    const pr = Excel.parsePrescr(prescr);
+    const last = lastEntry(it.exId);
+    const lastSets = last ? last.entry.sets : [];
+    const n = pr.sets || lastSets.length || 3;
+    const repsPh = (pr.reps.match(/^\d+/) || [''])[0];
+    const sets = Array.from({ length: n }, (_, i) => {
+      const ls = lastSets[i] || lastSets[lastSets.length - 1];
+      const wt = ls?.weight ?? pr.weight ?? it.refWeight;
+      return { weight: wt != null ? String(wt).replace('.', ',') : '', reps: '', ph: ls ? String(ls.reps) : repsPh, done: false };
+    });
+    return { exId: it.exId, name: it.name, prescr, technique: it.technique, notes: it.notes, refText: it.refText, sets, note: '' };
+  });
+  state.draft = { id: 's_' + Date.now(), program: state.program, workoutId: w.id, workoutName: w.name, week, date, startedAt: Date.now(), entries };
+  state.preStart = null;
+  await DB.setMeta('draft', state.draft);
+  render(); window.scrollTo(0, 0);
+}
+
+let saveTimer;
+function saveDraftSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => DB.setMeta('draft', state.draft), 300);
+}
+
+function setRowHTML(ei, si, s) {
+  return `<div class="set-row ${s.done ? 'done' : ''}" data-e="${ei}" data-s="${si}">
+    <div class="n">${si + 1}</div>
+    <div class="unit"><input inputmode="decimal" enterkeyhint="next" data-f="weight" value="${esc(s.weight)}" placeholder="peso"><span>kg</span></div>
+    <div class="unit"><input inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" data-f="reps" value="${esc(s.reps)}" placeholder="${esc(s.ph || 'rip')}"><span>rip</span></div>
+    <button class="chk" data-act="done" aria-label="Serie fatta">✓</button>
+  </div>`;
+}
+
+function renderSession() {
+  const d = state.draft;
+  const ex = state.exercises;
+  $view.innerHTML = `
+    <div class="card"><div class="row"><div class="grow"><h3>${esc(d.workoutName)} · Settimana ${d.week}</h3>
+      <div class="muted small">${fmtDate(d.date)}</div></div><span class="pill acc">in corso</span></div></div>
+    ${d.entries.map((e, ei) => {
+      const last = lastEntry(e.exId, d.id);
+      const info = ex.get(e.exId) || {};
+      return `<div class="card" data-card="${ei}">
+        <div class="ex-head"><div class="ex-name">${esc(e.name)}</div>${e.prescr ? `<span class="pill acc">${esc(e.prescr)}</span>` : ''}</div>
+        ${info.target ? `<div class="muted small">${esc(info.target)}</div>` : ''}
+        <div class="last">${last ? `Ultima volta (${fmtDate(last.session.date)}): <b>${esc(setsText(last.entry.sets))}</b>` : 'Prima volta per questo esercizio'}</div>
+        ${e.technique || e.notes ? `<div class="small">${e.technique ? `<span class="pill">${esc(e.technique)}</span> ` : ''}${e.notes ? `<span class="muted">${esc(e.notes)}</span>` : ''}</div>` : ''}
+        <div class="sets"><div class="set-hdr"><span>#</span><span>Peso</span><span>Ripetizioni</span><span></span></div>
+          ${e.sets.map((s, si) => setRowHTML(ei, si, s)).join('')}</div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn sm" data-act="add" data-e="${ei}">+ Serie</button>
+          <button class="btn sm" data-act="rm" data-e="${ei}" ${e.sets.length <= 1 ? 'disabled' : ''}>− Serie</button>
+        </div>
+        <details><summary>Note ed esecuzione</summary>
+          <textarea class="field" data-act="note" data-e="${ei}" placeholder="Note su questo esercizio">${esc(e.note)}</textarea>
+          ${info.execution ? `<p class="info">${esc(info.execution)}</p>` : ''}
+          ${e.refText ? `<p class="muted small">Riferimento coach: ${esc(e.refText)}</p>` : ''}
+        </details>
+      </div>`;
+    }).join('')}
+    <div class="sticky-actions">
+      <button class="btn danger" data-act="cancel">Annulla</button>
+      <button class="btn primary grow" data-act="finish">Termina e salva</button>
+    </div>`;
+
+  $view.oninput = (ev) => {
+    const t = ev.target;
+    if (t.dataset.f) {
+      const row = t.closest('.set-row');
+      d.entries[+row.dataset.e].sets[+row.dataset.s][t.dataset.f] = t.value;
+      saveDraftSoon();
+    } else if (t.dataset.act === 'note') {
+      d.entries[+t.dataset.e].note = t.value; saveDraftSoon();
+    }
+  };
+  $view.onclick = async (ev) => {
+    const b = ev.target.closest('button[data-act]');
+    if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'done') {
+      const row = b.closest('.set-row');
+      const s = d.entries[+row.dataset.e].sets[+row.dataset.s];
+      s.done = !s.done;
+      if (s.done && !s.reps && s.ph) { s.reps = s.ph; row.querySelector('[data-f=reps]').value = s.reps; }
+      row.classList.toggle('done', s.done);
+      saveDraftSoon();
+    } else if (act === 'add' || act === 'rm') {
+      const e = d.entries[+b.dataset.e];
+      if (act === 'add') { const l = e.sets[e.sets.length - 1] || {}; e.sets.push({ weight: l.weight || '', reps: '', ph: l.ph || '', done: false }); }
+      else if (e.sets.length > 1) e.sets.pop();
+      saveDraftSoon();
+      const y = window.scrollY; renderSession(); window.scrollTo(0, y);
+    } else if (act === 'cancel') {
+      if (confirm('Annullare questo allenamento? I dati inseriti andranno persi.')) {
+        state.draft = null; await DB.delMeta('draft'); render();
+      }
+    } else if (act === 'finish') finishSession();
+  };
+}
+
+async function finishSession() {
+  const d = state.draft;
+  const entries = d.entries.map((e) => ({
+    exId: e.exId, name: e.name, prescr: e.prescr, note: e.note.trim(),
+    sets: e.sets
+      .map((s) => ({ reps: toNum(s.reps) ?? (s.done ? toNum(s.ph) : null), weight: toNum(s.weight) }))
+      .filter((s) => s.reps > 0),
+  })).filter((e) => e.sets.length);
+  if (!entries.length) {
+    if (!confirm('Non hai inserito nessuna serie. Chiudere senza salvare?')) return;
+  } else {
+    const session = { id: d.id, date: d.date, program: d.program, workoutId: d.workoutId, workoutName: d.workoutName, week: d.week,
+      durationMin: Math.round((Date.now() - d.startedAt) / 60000), note: '', entries };
+    await DB.put('sessions', session);
+    state.sessions.push(session); state.sessions.sort(byDateDesc);
+    toast('Allenamento salvato 💪');
+  }
+  state.draft = null; await DB.delMeta('draft');
+  state.openSession = d.id;
+  go(entries.length ? 'history' : 'train');
+}
+
+// ---------- PROGRESSI ----------
+function renderProgress() {
+  const withHist = new Map();
+  for (const s of state.sessions) for (const e of s.entries) if (!withHist.has(e.exId)) withHist.set(e.exId, e.name);
+  if (!withHist.size) {
+    $view.innerHTML = `<div class="empty"><div class="big">📈</div><p>Ancora nessun dato. Registra un allenamento o importa lo storico.</p></div>`;
+    return;
+  }
+  const list = [...withHist].sort((a, b) => a[1].localeCompare(b[1], 'it'));
+  if (!withHist.has(state.progressEx)) state.progressEx = list[0][0];
+  const id = state.progressEx;
+  const all = state.sessions.filter((s) => s.entries.some((e) => e.exId === id));
+  // programmi in cui compare l'esercizio, dal più recente
+  const progs = [...new Set(all.map((s) => s.program || ''))]
+    .sort((a, b) => byNumber(state.programs.find((p) => p.id === b) || { number: Excel.programNumber(b) }, state.programs.find((p) => p.id === a) || { number: Excel.programNumber(a) }));
+  if (state.progressProg !== 'all' && !progs.includes(state.progressProg)) state.progressProg = 'all';
+  const rows = all.filter((s) => state.progressProg === 'all' || (s.program || '') === state.progressProg)
+    .map((s) => ({ s, e: s.entries.find((x) => x.exId === id) })).reverse(); // dal più vecchio
+  // dove inizia ogni programma, per le linee verticali sui grafici
+  const marks = [];
+  rows.forEach(({ s }, i) => { if (!i || (rows[i - 1].s.program || '') !== (s.program || '')) marks.push({ x: new Date(s.date + 'T12:00:00'), label: progLabel(s.program) }); });
+  const chartOpts = marks.length > 1 ? { marks } : {};
+  const maxPts = rows.map(({ s, e }) => ({ x: new Date(s.date + 'T12:00:00'), y: entryMax(e) })).filter((p) => Number.isFinite(p.y));
+  const volPts = rows.map(({ s, e }) => ({ x: new Date(s.date + 'T12:00:00'), y: entryVolume(e) })).filter((p) => p.y > 0);
+  const best = maxPts.length ? Math.max(...maxPts.map((p) => p.y)) : null;
+  const lastVol = volPts.length ? volPts[volPts.length - 1].y : null;
+
+  $view.innerHTML = `
+    <label class="lbl">Esercizio</label>
+    <select class="field" data-act="ex">${list.map(([k, n]) => `<option value="${esc(k)}" ${k === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+    ${progs.length > 1 ? `<div style="height:10px"></div><label class="lbl">Programma</label>
+    <select class="field" data-act="pp"><option value="all">Tutti i programmi (${progs.length})</option>${progs.map((k) =>
+      `<option value="${esc(k)}" ${k === state.progressProg ? 'selected' : ''}>${esc(k || 'Senza programma')}</option>`).join('')}</select>` : ''}
+    <div style="height:12px"></div>
+    <div class="stats">
+      <div class="stat"><div class="v">${fmtKg(best)}</div><div class="k">record kg</div></div>
+      <div class="stat"><div class="v">${rows.length}</div><div class="k">sessioni</div></div>
+      <div class="stat"><div class="v">${lastVol != null ? fmtKg(lastVol) : '–'}</div><div class="k">ultimo volume</div></div>
+    </div>
+    <h2>Peso massimo (kg)</h2>
+    <div class="card"><div class="chart-wrap"><canvas id="cMax"></canvas></div></div>
+    <h2>Volume (kg × ripetizioni)</h2>
+    <div class="card"><div class="chart-wrap"><canvas id="cVol"></canvas></div></div>
+    <h2>Sessioni</h2>
+    <div class="card"><table class="tbl"><thead><tr><th>Data</th><th>Progr.</th><th>Serie</th><th class="r">Max</th><th class="r">Vol.</th></tr></thead><tbody>
+      ${[...rows].reverse().map(({ s, e }) => `<tr><td>${new Date(s.date + 'T12:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit' })}</td>
+        <td class="small muted">${esc(progLabel(s.program))}</td>
+        <td class="small">${esc(setsText(e.sets))}</td><td class="r">${fmtKg(Number.isFinite(entryMax(e)) ? entryMax(e) : null)}</td><td class="r">${fmtKg(entryVolume(e) || null)}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  $view.querySelector('[data-act=ex]').onchange = (e) => { state.progressEx = e.target.value; renderProgress(); };
+  const pp = $view.querySelector('[data-act=pp]');
+  if (pp) pp.onchange = () => { state.progressProg = pp.value; renderProgress(); };
+  requestAnimationFrame(() => {
+    drawLineChart(document.getElementById('cMax'), maxPts, { color: '#ff7a1a', unit: ' kg', ...chartOpts });
+    drawLineChart(document.getElementById('cVol'), volPts, { color: '#4aa8ff', ...chartOpts });
+  });
+}
+window.addEventListener('resize', () => { if (state.tab === 'progress') renderProgress(); });
+
+// ---------- STORICO ----------
+function renderHistory() {
+  if (!state.sessions.length) {
+    $view.innerHTML = `<div class="empty"><div class="big">🗓️</div><p>Nessun allenamento registrato.</p></div>`;
+    return;
+  }
+  $view.innerHTML = state.sessions.map((s, i) => {
+    const vol = s.entries.reduce((v, e) => v + entryVolume(e), 0);
+    const open = state.openSession === s.id;
+    const head = !i || (state.sessions[i - 1].program || '') !== (s.program || '')
+      ? `<div class="grp"><span>${esc(s.program || 'Senza programma')}</span>${s.program === state.program ? '<span class="pill acc">in uso</span>' : ''}</div>` : '';
+    return `${head}<div class="card">
+      <button class="sess-sum" data-open="${esc(s.id)}">
+        <div><b>${esc(s.workoutName)}</b>${s.week ? ` <span class="muted">· sett. ${s.week}</span>` : ''}
+          <div class="muted small">${fmtDate(s.date)} · ${s.entries.length} esercizi${vol ? ` · ${fmtKg(vol)} kg vol.` : ''}${s.imported ? ' · da Excel' : ''}</div></div>
+        <span class="chev muted">${open ? '▾' : '▸'}</span></button>
+      ${open ? `<div class="sess-detail">
+        ${s.entries.map((e) => `<div class="ex"><b>${esc(e.name)}</b>${e.prescr ? ` <span class="pill">${esc(e.prescr)}</span>` : ''}
+          <div class="sets-txt">${esc(setsText(e.sets))}${e.note ? ` — ${esc(e.note)}` : ''}</div></div>`).join('')}
+        ${s.program ? `<p class="muted small">${esc(s.program)}${s.durationMin ? ` · ${s.durationMin} min` : ''}</p>` : ''}
+        <button class="btn sm danger" data-del="${esc(s.id)}">Elimina sessione</button>
+      </div>` : ''}
+    </div>`;
+  }).join('');
+  $view.onclick = async (ev) => {
+    const o = ev.target.closest('[data-open]');
+    const del = ev.target.closest('[data-del]');
+    if (del) {
+      if (!confirm('Eliminare definitivamente questa sessione?')) return;
+      await DB.del('sessions', del.dataset.del);
+      state.sessions = state.sessions.filter((s) => s.id !== del.dataset.del);
+      toast('Sessione eliminata'); renderHistory();
+    } else if (o) {
+      state.openSession = state.openSession === o.dataset.open ? null : o.dataset.open;
+      renderHistory();
+    }
+  };
+}
+
+// ---------- DATI ----------
+function mondayWeeksAgo(n) {
+  const d = new Date(); d.setHours(12);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7) - 7 * n);
+  return d.toISOString().slice(0, 10);
+}
+
+function renderData() {
+  const p = state.pending;
+  $view.onclick = null; $view.oninput = null;
+  $view.innerHTML = `
+    <h2 style="margin-top:4px">Programmi</h2>
+    ${programsHTML()}
+
+    <h2>Importa da Excel</h2>
+    <div class="card stack">
+      <p class="small muted">Carica i programmi del coach (foglio ALLENAMENTO con i blocchi GIORNO 1, 2, …): puoi selezionarne <b>più di uno insieme</b>
+      (sull'iPhone tocca <i>Seleziona</i> nel selettore). Ognuno resta salvato con il suo numero (N°1, N°2, …) e scegli tu quale usare.
+      Puoi caricare anche un backup esportato da questa app (da solo).</p>
+      <label class="btn primary block">Scegli file Excel<input type="file" multiple accept=".xlsx,.xls,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden data-act="file"></label>
+      ${p ? previewHTML(p) : ''}
+    </div>
+
+    <h2>Backup</h2>
+    <div class="card stack">
+      <p class="small muted">Esporta tutto (programmi, esercizi, storico) in un file Excel. Fallo ogni tanto e salvalo su File/iCloud: i dati restano solo su questo telefono.</p>
+      <button class="btn block" data-act="export">Esporta in Excel</button>
+      <div class="muted small" id="persist"></div>
+    </div>
+
+    <h2>Zona pericolosa</h2>
+    <div class="card"><button class="btn danger block" data-act="wipe">Cancella tutti i dati</button></div>
+    <p class="muted small" style="text-align:center;margin-top:18px">Palestra PWA · dati salvati in locale (IndexedDB)</p>`;
+
+  $view.querySelector('[data-act=file]').onchange = onFile;
+  $view.querySelector('[data-act=export]').onclick = exportBackup;
+  $view.querySelector('[data-act=wipe]').onclick = wipeAll;
+  $view.querySelectorAll('[data-use]').forEach((b) => (b.onclick = () => useProgram(b.dataset.use)));
+  $view.querySelectorAll('[data-coach]').forEach((b) => (b.onclick = () => exportCoach(b.dataset.coach)));
+  $view.querySelectorAll('[data-delprog]').forEach((b) => (b.onclick = () => deleteProgram(b.dataset.delprog)));
+  if (p) {
+    const keepScroll = (fn) => { const y = window.scrollY; fn(); renderData(); window.scrollTo(0, y); };
+    $view.querySelector('[data-act=confirm]').onclick = applyImport;
+    $view.querySelector('[data-act=discard]').onclick = () => { state.pending = null; renderData(); };
+    $view.querySelectorAll('[data-w1]').forEach((d) => (d.onchange = () => keepScroll(() => {
+      const it = p.items[+d.dataset.w1];
+      if (d.value) { it.week1 = mondayOf(d.value); it.manual = true; } else it.manual = false;
+      estimateDates(p); // ricalcola le date ancora stimate
+    })));
+    const h = $view.querySelector('[data-act=hist]');
+    if (h) h.onchange = () => keepScroll(() => (p.withHistory = h.checked));
+    const a = $view.querySelector('[data-act=active]');
+    if (a) a.onchange = () => (p.makeActive = a.checked);
+  }
+  showPersist();
+}
+
+const coachCells = (p) => (p.coach ? Coach.plan({ ...p.coach, program: p.id }, p.workouts, state.sessions) : []);
+const fmtShort = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit' });
+
+function programsHTML() {
+  if (!state.programs.length) {
+    return '<div class="card"><p class="muted small">Nessun programma caricato: importa l\'Excel del coach qui sotto.</p></div>';
+  }
+  const rows = [...state.programs].reverse().map((p) => {
+    const on = p.id === state.program;
+    const ses = state.sessions.filter((s) => s.program === p.id);
+    const dates = ses.map((s) => s.date).sort();
+    const when = dates.length ? `${fmtShort(dates[0])} → ${fmtShort(dates[dates.length - 1])}` : p.week1 ? `dal ${fmtShort(p.week1)}` : '';
+    const cells = coachCells(p);
+    return `<div class="prog${on ? ' on' : ''}">
+      <div class="row"><div class="prog-n">${esc(progLabel(p))}</div>
+        <div class="grow"><b>${esc(p.name)}</b>${on ? ' <span class="pill acc">in uso</span>' : ''}
+        <div class="muted small">${p.workouts.length} schede · ${ses.length} sessioni${when ? ' · ' + when : ''}</div></div></div>
+      <div class="row wrap">
+        ${on ? '' : `<button class="btn sm" data-use="${esc(p.id)}">Usa questo</button>`}
+        ${p.coach ? `<button class="btn sm" data-coach="${esc(p.id)}" ${cells.length ? '' : 'disabled'}>Excel coach${cells.length ? ` (${cells.length})` : ''}</button>` : ''}
+        <button class="btn sm danger" data-delprog="${esc(p.id)}">Elimina</button>
+      </div></div>`;
+  }).join('');
+  return `<div class="card">${rows}
+    <p class="muted small" style="margin-top:10px"><b>Excel coach</b>: riscrive le ripetizioni registrate nell'app nello stesso file del coach,
+    nella colonna della settimana (1 = K, 2 = L, 3 = M, 4 = N). Il numero tra parentesi indica le celle da scrivere.</p></div>`;
+}
+
+// Lunedì della settimana 1 di ogni programma da importare. Punti fermi: programmi già caricati con una data
+// e date scritte a mano; gli altri vengono stimati in catena dal vicino più prossimo
+// (es. N°14 = 4 settimane prima del N°15, N°13 = 4 prima del N°14, …).
+function estimateDates(p) {
+  const inBatch = new Set(p.items.map((it) => it.result.program));
+  const anchors = state.programs.filter((x) => x.week1 && x.number != null && !inBatch.has(x.id))
+    .map((x) => ({ n: x.number, week1: x.week1, weeks: x.weeks || 4, label: progLabel(x) }));
+  const hasSaved = anchors.length > 0;
+  const todo = [];
+  for (const it of p.items) {
+    const r = it.result;
+    const saved = state.programs.find((x) => x.id === r.program)?.week1;
+    if (it.manual) it.how = 'scritta da te';
+    else if (saved) { it.week1 = saved; it.how = 'già salvata'; }
+    else { todo.push(it); continue; }
+    if (r.number != null) anchors.push({ n: r.number, week1: it.week1, weeks: r.weeks || 4, label: 'N°' + r.number });
+  }
+  for (const it of todo.filter((x) => x.result.number == null)) { it.week1 = mondayWeeksAgo(it.result.logWeeks || 2); it.how = 'senza numero: controlla'; }
+  const rest = todo.filter((x) => x.result.number != null);
+  const numbered = p.items.filter((x) => x.result.number != null);
+  const last = numbered.length ? numbered.reduce((a, b) => (b.result.number > a.result.number ? b : a)) : null;
+  if (!hasSaved && last && rest.includes(last)) {
+    // nessun programma già salvato: il più recente è quello in corso, iniziato da tante settimane quante quelle annotate
+    // (resta ancorato a oggi anche se correggi a mano la data di un programma più vecchio)
+    last.week1 = mondayWeeksAgo(last.result.logWeeks || 2); last.how = 'stimata dalle settimane annotate';
+    anchors.push({ n: last.result.number, week1: last.week1, weeks: last.result.weeks || 4, label: 'N°' + last.result.number });
+    rest.splice(rest.indexOf(last), 1);
+  }
+  while (rest.length) {
+    let best = null;
+    for (const it of rest) for (const a of anchors) {
+      const d = Math.abs(it.result.number - a.n);
+      if (!best || d < best.d) best = { it, a, d };
+    }
+    const { it, a } = best;
+    const n = it.result.number;
+    it.week1 = n > a.n ? addDays(a.week1, 7 * a.weeks * (n - a.n)) : addDays(a.week1, -7 * (it.result.weeks || 4) * (a.n - n));
+    it.how = `stimata: ${n > a.n ? 'dopo' : 'prima di'} ${a.label}`;
+    anchors.push({ n, week1: it.week1, weeks: it.result.weeks || 4, label: 'N°' + n });
+    rest.splice(rest.indexOf(it), 1);
+  }
+}
+
+async function deleteProgram(id) {
+  const p = state.programs.find((x) => x.id === id);
+  if (!confirm(`Eliminare ${p.name}? Spariscono le sue schede e il file del coach.`)) return;
+  const ses = state.sessions.filter((s) => s.program === id);
+  const alsoSessions = ses.length && confirm(`Eliminare anche le ${ses.length} sessioni di ${p.name} dallo storico?\n\nOK = elimina anche lo storico · Annulla = tieni lo storico`);
+  await DB.run(['programs', 'sessions', 'meta'], (t) => {
+    t.objectStore('programs').delete(id);
+    if (alsoSessions) ses.forEach((s) => t.objectStore('sessions').delete(s.id));
+    if (id === state.program) t.objectStore('meta').delete('program'); // passa al più recente
+  });
+  await loadAll(); toast('Programma eliminato'); renderData();
+}
+
+// Le settimane già registrate nell'app (e magari riesportate nel file del coach) non vanno duplicate.
+function newImported(sessions) {
+  const key = (s) => `${s.program}|${s.workoutId}|${s.week}`;
+  const recorded = new Set(state.sessions.filter((s) => !s.imported).map(key));
+  return sessions.filter((s) => !recorded.has(key(s)));
+}
+
+function previewHTML(p) {
+  if (p.kind === 'backup') {
+    const r = p.result;
+    return `<div class="card" style="background:var(--surface2)"><b>Backup dell'app</b>
+      <div class="small muted">${r.programs.length} programmi · ${r.exercises.length} esercizi · ${r.sessions.length} sessioni</div>
+      <p class="small" style="color:var(--danger)">Il ripristino sostituisce tutti i dati attuali.</p>
+      <div class="row"><button class="btn" data-act="discard">Annulla</button><button class="btn primary grow" data-act="confirm">Ripristina</button></div></div>`;
+  }
+  const n = p.items.length;
+  const hist = p.items.reduce((t, it) => t + newImported(it.result.sessions).length, 0);
+  const skipped = p.items.reduce((t, it) => t + it.result.sessions.length - newImported(it.result.sessions).length, 0);
+  const newest = p.items.filter((it) => it.result.number != null).sort((a, b) => b.result.number - a.result.number)[0] || p.items[n - 1];
+  const rows = p.items.map((it, k) => {
+    const r = it.result;
+    const ses = newImported(r.sessions).length;
+    const existing = state.programs.some((x) => x.id === r.program);
+    return `<div class="imp">
+      <div class="row"><div class="prog-n">${esc(progLabel(r.program))}</div>
+        <div class="grow" style="min-width:0"><b>${esc(r.program)}</b>
+        <div class="small muted ellipsis">${esc(it.fileName)}</div>
+        <div class="small muted">${r.workouts.length} schede${p.withHistory ? ` · ${ses} sessioni` : ''}${existing ? ' · <span style="color:var(--accent)">già caricato: aggiorno</span>' : ''}</div></div></div>
+      ${p.withHistory && ses ? `<div class="row" style="margin-top:6px"><span class="small grow">Inizio <span class="muted">(${esc(it.how)})</span></span>
+        <input type="date" class="field date-sm" data-w1="${k}" value="${it.week1}"></div>` : ''}
+    </div>`;
+  }).join('');
+  return `<div class="card stack" style="background:var(--surface2)">
+    <b>${n === 1 ? '1 programma da importare' : `${n} programmi da importare`}</b>
+    ${p.errors.length ? `<div class="small" style="color:var(--danger)">${p.errors.map((e) => `Non importato: ${esc(e.fileName)} — ${esc(e.msg)}`).join('<br>')}</div>` : ''}
+    <div class="imp-list">${rows}</div>
+    ${p.withHistory && p.items.some((it) => newImported(it.result.sessions).length)
+      ? `<p class="small muted">"Inizio" è il lunedì della settimana 1 e serve a datare le ripetizioni già annotate. Le date stimate si basano
+        sui programmi vicini (4 settimane l'uno): controllale, soprattutto se ci sono state pause. Se ne correggi una, le altre stimate si aggiornano.</p>` : ''}
+    ${hist || skipped ? `<label class="row small"><input type="checkbox" data-act="hist" ${p.withHistory ? 'checked' : ''} style="width:22px;height:22px">
+      Importa anche le ripetizioni già annotate (${hist} sessioni${skipped ? `; ${skipped} già registrate nell'app, saltate` : ''})</label>` : ''}
+    ${state.program && !p.items.every((it) => it.result.program === state.program) ? `
+      <label class="row small"><input type="checkbox" data-act="active" ${p.makeActive ? 'checked' : ''} style="width:22px;height:22px">
+        Usa ${esc(newest.result.program)} come programma in uso (ora: ${esc(activeProgram()?.name || state.program)})</label>` : ''}
+    <div class="row"><button class="btn" data-act="discard">Annulla</button>
+      <button class="btn primary grow" data-act="confirm">${n === 1 ? 'Importa' : `Importa ${n} programmi`}</button></div>
+  </div>`;
+}
+
+async function onFile(ev) {
+  const files = [...ev.target.files];
+  ev.target.value = '';
+  if (!files.length) return;
+  if (files.length > 1) toast(`Lettura di ${files.length} file…`);
+  const items = [], errors = [];
+  let backup = null;
+  for (const file of files) {
+    try {
+      const result = await Excel.read(file);
+      if (result.kind === 'backup') { backup = { kind: 'backup', result, fileName: file.name }; continue; }
+      const dup = items.findIndex((it) => it.result.program === result.program);
+      if (dup >= 0) { errors.push({ fileName: items[dup].fileName, msg: `stesso programma di ${file.name}, tengo quest'ultimo` }); items.splice(dup, 1); }
+      items.push({ result, fileName: file.name, week1: '', how: '', manual: false });
+    } catch (e) {
+      console.error(e);
+      errors.push({ fileName: file.name, msg: e.message });
+    }
+  }
+  if (backup && files.length > 1) {
+    alert('Un backup va ripristinato da solo: selezionalo senza altri file.');
+    state.pending = null; return renderData();
+  }
+  if (backup) { state.pending = backup; return renderData(); }
+  if (!items.length) {
+    alert('Non riesco a leggere ' + (errors.length > 1 ? 'i file' : 'il file') + ':\n' + errors.map((e) => `${e.fileName}: ${e.msg}`).join('\n'));
+    state.pending = null; return renderData();
+  }
+  items.sort((a, b) => (a.result.number ?? 1e9) - (b.result.number ?? 1e9));
+  const p = { kind: 'coach', items, errors, withHistory: true };
+  estimateDates(p);
+  // di norma si passa al programma importato più recente solo se è più recente di quelli già caricati
+  const top = Math.max(-1, ...items.map((it) => it.result.number ?? -1));
+  const newestOld = Math.max(-1, ...state.programs.filter((x) => !items.some((it) => it.result.program === x.id)).map((x) => x.number ?? -1));
+  p.makeActive = !state.program || top >= newestOld;
+  state.pending = p;
+  renderData();
+}
+
+async function applyImport() {
+  const p = state.pending;
+  const ALL = ['exercises', 'programs', 'workouts', 'sessions', 'meta'];
+  let msg = 'Import completato ✅';
+  if (p.kind === 'backup') {
+    const r = p.result;
+    if (!confirm('Sostituire tutti i dati con quelli del backup?')) return;
+    await DB.run(ALL, (t) => {
+      ALL.forEach((n) => t.objectStore(n).clear());
+      r.exercises.forEach((e) => t.objectStore('exercises').put(e));
+      r.programs.forEach((x) => {
+        // un backup senza il file del coach non deve cancellare quello che c'è già
+        const old = state.programs.find((o) => o.id === x.id);
+        t.objectStore('programs').put(x.coach || !old?.coach ? x : { ...x, coach: old.coach });
+      });
+      r.sessions.forEach((s) => t.objectStore('sessions').put(s));
+      t.objectStore('meta').put({ key: 'program', value: r.program });
+    });
+  } else {
+    const exercises = new Map();
+    const programs = [], sessions = [];
+    for (const it of p.items) {
+      const r = it.result;
+      const old = state.programs.find((x) => x.id === r.program);
+      // senza storico la data non è stata mostrata: si tiene quella già salvata, se c'è
+      const week1 = p.withHistory ? it.week1 : old?.week1 || it.week1;
+      if (p.withHistory) sessions.push(...Excel.assignDates(structuredClone(newImported(r.sessions)), week1));
+      programs.push({
+        id: r.program, name: r.program, number: r.number, weeks: r.weeks, week1,
+        workouts: r.workouts.map((w) => ({ ...w, program: r.program })),
+        coach: { name: it.fileName, data: r.original, layout: r.layout }, importedAt: Date.now(),
+      });
+      for (const e of r.exercises) {
+        const prev = exercises.get(e.id) || state.exercises.get(e.id) || {};
+        exercises.set(e.id, { ...prev, ...Object.fromEntries(Object.entries(e).filter(([, v]) => v !== '')) });
+      }
+    }
+    const newest = p.items.filter((it) => it.result.number != null).sort((a, b) => b.result.number - a.result.number)[0] || p.items[p.items.length - 1];
+    await DB.run(['exercises', 'programs', 'sessions', 'meta'], (t) => {
+      exercises.forEach((e) => t.objectStore('exercises').put(e));
+      programs.forEach((x) => t.objectStore('programs').put(x));
+      sessions.forEach((s) => t.objectStore('sessions').put(s));
+      if (p.makeActive || !state.program) t.objectStore('meta').put({ key: 'program', value: newest.result.program });
+    });
+    if (programs.length > 1) msg = `${programs.length} programmi importati ✅`;
+  }
+  if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+  state.pending = null;
+  await loadAll();
+  toast(msg);
+  renderData();
+}
+
+async function exportBackup() {
+  const buf = Excel.buildBackup({
+    program: state.program, programs: state.programs, exercises: [...state.exercises.values()], sessions: state.sessions,
+  });
+  await shareFile(buf, `palestra-backup-${todayISO()}.xlsx`);
+}
+
+async function exportCoach(id) {
+  const p = state.programs.find((x) => x.id === id);
+  const c = { ...p.coach, program: p.id };
+  const cells = coachCells(p);
+  let buf;
+  try { buf = Coach.build(c, cells); } catch (e) {
+    console.error(e); alert('Non riesco a scrivere nel file del coach: ' + e.message); return;
+  }
+  await shareFile(buf, c.name);
+}
+
+async function shareFile(buf, name) {
+  const file = new File([buf], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  // Su iPhone il foglio di condivisione permette "Salva su File"
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+async function wipeAll() {
+  if (!confirm('Cancellare TUTTI i dati (programmi, esercizi, storico)? Non si può annullare.')) return;
+  if (!confirm('Sicuro? Hai fatto un backup?')) return;
+  const ALL = ['exercises', 'programs', 'workouts', 'sessions', 'meta'];
+  await DB.run(ALL, (t) => ALL.forEach((n) => t.objectStore(n).clear()));
+  await loadAll(); toast('Dati cancellati'); renderData();
+}
+
+async function showPersist() {
+  const el = document.getElementById('persist');
+  if (!el || !navigator.storage?.persisted) return;
+  const ok = await navigator.storage.persisted();
+  el.textContent = ok ? 'Archivio persistente attivo.' : 'Suggerimento: aggiungi l\'app alla schermata Home per evitare che iOS cancelli i dati.';
+}
+
+// ---------- avvio ----------
+(async function init() {
+  await DB.open();
+  await loadAll();
+  render();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.error);
+})();
