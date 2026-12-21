@@ -1,7 +1,7 @@
 // Service worker: l'app funziona offline.
 // Strategia "stale-while-revalidate": risponde subito dalla cache e, se c'è rete,
 // aggiorna la cache in background (al successivo avvio vedi la versione nuova).
-const CACHE = 'palestra-v4';
+const CACHE = 'palestra-v2';
 const ASSETS = [
   './',
   './index.html',

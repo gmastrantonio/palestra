@@ -54,13 +54,6 @@ Il file ha i fogli `Esercizi`, `Schede`, `Storico` e si reimporta da **Dati → 
 (il ripristino sostituisce tutti i dati). Fallo ogni tanto: se elimini l'app dalla schermata Home,
 iOS cancella anche i suoi dati.
 
-## File su Google Drive
-
-**Dati → Scegli file Excel** apre il selettore file dell'iPhone, che include Google Drive:
-**Sfoglia → Posizioni → Drive**. Se Drive non compare, installa l'app Google Drive, aprila una volta
-e attivala in Posizioni (⋯ → Modifica). I file Fogli Google appaiono in grigio: vanno prima
-scaricati o salvati in formato Excel (.xlsx).
-
 ## Riscrivere le ripetizioni nell'Excel del coach
 
 **Dati → Esporta nell'Excel del coach** restituisce lo stesso file importato, con le ripetizioni
