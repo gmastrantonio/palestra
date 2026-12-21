@@ -72,14 +72,19 @@ formattazione, note, foglio ALIMENTAZIONE.
 
 ## Cronometri e durata
 
-Durante l'allenamento, nella barra in basso ci sono due cronometri:
+Durante l'allenamento ci sono due cronometri:
 
-- **Allenamento**: parte da solo con **Inizia allenamento** e si ferma con **Termina e salva**.
+- **Allenamento**, nella barra in alto: parte da solo con **Inizia allenamento** e si ferma con **Termina e salva**.
   È la durata salvata nello **Storico** (⏱ 52 min) e nel backup (colonna *Durata (min)* del foglio Storico).
-- **Recupero**, per la pausa tra le serie: **▶** avvia, **⏸** mette in pausa, **↺** azzera.
+- **Recupero**, nella barra in basso, per la pausa tra le serie: **▶** avvia, **⏸** mette in pausa, **↺** azzera.
   Quando segni una serie come fatta (✓) riparte da zero da solo.
 
 Si basano sull'orario: restano giusti anche con lo schermo bloccato o chiudendo l'app.
+
+## Settimane fatte e da fare
+
+Nell'elenco dei giorni, i pallini mostrano le settimane del programma in uso: verdi quelle fatte, vuoti quelle da fare (es. 2/4 fatte).
+Toccando un giorno, ogni settimana riporta ✓ e la data se è fatta, oppure *da fare*.
 
 ## Più programmi (N°1, N°2, … N°15)
 

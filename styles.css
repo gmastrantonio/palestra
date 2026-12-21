@@ -186,3 +186,16 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tv { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .tv.rest { font-size: 30px; color: var(--muted); }
 .tv.rest.on { color: var(--accent); }
+
+/* timer complessivo nella barra in alto */
+.top-clock { display: flex; align-items: baseline; gap: 8px; }
+.top-clock[hidden] { display: none; }
+.top-clock .tv { color: var(--accent); }
+/* settimane fatte / da fare */
+.wk-dots { display: flex; align-items: center; gap: 5px; margin: 4px 0 2px; }
+.wk-dots i { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.wk-dots i.ok { background: var(--ok); border-color: var(--ok); }
+.wk-dots span { margin-left: 4px; }
+.seg.wk button { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; padding: 6px 2px; font-size: 18px; }
+.seg.wk small { font-size: 11px; font-weight: 500; }
+.seg.wk button.done:not(.on) { color: var(--ok); }

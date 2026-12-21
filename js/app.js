@@ -106,6 +106,18 @@ function suggestWeek(w) {
   return next > nWeeks(w) ? 1 : next;
 }
 
+// settimane già fatte di una scheda nel programma in uso: settimana -> sessione più recente
+function weeksDone(w) {
+  const m = new Map();
+  for (const s of state.sessions) {
+    if (state.program && s.program !== state.program) continue;
+    if (s.workoutId !== w.id && s.workoutName !== w.name) continue;
+    if (s.week && !m.has(s.week)) m.set(s.week, s);
+  }
+  return m;
+}
+const shortDate = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+
 // ---------- navigazione ----------
 const TITLES = { train: 'Allenamento', progress: 'Progressi', history: 'Storico', data: 'Dati' };
 function go(tab) {
@@ -122,6 +134,7 @@ document.querySelector('.tabbar').addEventListener('click', (e) => {
 
 function render() {
   $view.onclick = null; $view.oninput = null;
+  topClock();
   ({ train: renderTrain, progress: renderProgress, history: renderHistory, data: renderData })[state.tab]();
 }
 
@@ -141,8 +154,11 @@ function renderTrain() {
     <div style="height:14px"></div>` : '';
   $view.innerHTML = `${picker}<p class="muted small">Scegli la scheda di oggi</p><div class="big-list">${state.workouts.map((w) => {
     const last = state.sessions.find((s) => s.workoutName === w.name);
+    const done = weeksDone(w), n = nWeeks(w);
+    const dots = Array.from({ length: n }, (_, k) => `<i class="${done.has(k + 1) ? 'ok' : ''}" title="Sett. ${k + 1}"></i>`).join('');
     return `<button class="big-choice" data-w="${esc(w.id)}">
       <div><div class="name">${esc(w.name)}</div>
+      <div class="wk-dots">${dots}<span class="muted small">${[...done.keys()].filter((k) => k <= n).length}/${n} fatte</span></div>
       <div class="muted small">${w.items.length} esercizi · prossima: sett. ${suggestWeek(w)}${last ? ' · ultima ' + fmtDate(last.date) : ''}</div></div>
       <span class="chev">›</span></button>`;
   }).join('')}</div>`;
@@ -159,12 +175,18 @@ function renderPreStart() {
   const p = state.preStart;
   const w = state.workouts.find((x) => x.id === p.workoutId);
   const weeks = nWeeks(w);
+  const done = weeksDone(w);
   $view.innerHTML = `
     <button class="btn sm" data-act="back">‹ Schede</button>
     <h2>${esc(w.name)}</h2>
     ${w.note ? `<p class="muted small">${esc(w.note)}</p>` : ''}
     <label class="lbl">Settimana del programma</label>
-    <div class="seg">${Array.from({ length: weeks }, (_, k) => `<button data-week="${k + 1}" class="${p.week === k + 1 ? 'on' : ''}">${k + 1}</button>`).join('')}</div>
+    <div class="seg wk">${Array.from({ length: weeks }, (_, k) => {
+      const s = done.get(k + 1);
+      return `<button data-week="${k + 1}" class="${p.week === k + 1 ? 'on' : ''} ${s ? 'done' : ''}">${k + 1}
+        <small>${s ? '✓ ' + shortDate(s.date) : 'da fare'}</small></button>`;
+    }).join('')}</div>
+    ${done.has(p.week) ? `<p class="muted small">Settimana ${p.week} già fatta il ${fmtDate(done.get(p.week).date)}: puoi rifarla, verrà salvata come nuova sessione.</p>` : ''}
     <div style="height:12px"></div>
     <label class="lbl">Data</label>
     <input type="date" class="field" value="${p.date}" data-act="date">
@@ -225,8 +247,7 @@ const sessionSec = (s) => s.durationSec ?? (s.durationMin != null ? s.durationMi
 
 function timersHTML(d) {
   const t = d.rest, running = !!t.since, ms = timerMs(t);
-  return `<div class="tbox"><div class="tl">Allenamento</div><div class="tv" data-clock="total">${fmtClock(Date.now() - d.startedAt)}</div></div>
-    <div class="tbox grow"><div class="tl">Recupero</div><div class="tv rest${running ? ' on' : ''}" data-clock="rest">${fmtClock(ms)}</div></div>
+  return `<div class="tbox grow"><div class="tl">Recupero</div><div class="tv rest${running ? ' on' : ''}" data-clock="rest">${fmtClock(ms)}</div></div>
     <button class="btn sm ${running ? '' : 'primary'}" data-act="t-toggle" aria-label="${running ? 'Pausa' : 'Avvia'} recupero">${running ? '⏸' : '▶'}</button>
     <button class="btn sm" data-act="t-reset" aria-label="Azzera recupero" ${ms || running ? '' : 'disabled'}>↺</button>`;
 }
@@ -234,12 +255,18 @@ function refreshTimers(d) {
   const box = $view.querySelector('[data-timer-box]');
   if (box) box.innerHTML = timersHTML(d);
 }
+// timer complessivo nella barra in alto, visibile finché c'è un allenamento in corso
+function topClock() {
+  const d = state.draft, el = document.getElementById('topClock');
+  el.hidden = !d;
+  document.getElementById('programName').hidden = !!d;
+  if (d) el.querySelector('.tv').textContent = fmtClock(Date.now() - d.startedAt);
+}
 setInterval(() => {
+  topClock();
   const d = state.draft;
   if (!d) return;
-  const total = document.querySelector('[data-clock=total]');
   const rest = document.querySelector('[data-clock=rest]');
-  if (total) total.textContent = fmtClock(Date.now() - d.startedAt);
   if (rest && d.rest) rest.textContent = fmtClock(timerMs(d.rest));
 }, 500);
 
