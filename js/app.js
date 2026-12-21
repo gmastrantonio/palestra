@@ -198,15 +198,16 @@ async function startSession(w, week, date) {
     });
     return { exId: it.exId, name: it.name, prescr, technique: it.technique, notes: it.notes, refText: it.refText, sets, note: '' };
   });
-  state.draft = { id: 's_' + Date.now(), program: state.program, workoutId: w.id, workoutName: w.name, week, date, startedAt: Date.now(), timer: { acc: 0, since: null }, entries };
+  state.draft = { id: 's_' + Date.now(), program: state.program, workoutId: w.id, workoutName: w.name, week, date, startedAt: Date.now(), rest: { acc: 0, since: null }, entries };
   state.preStart = null;
   await DB.setMeta('draft', state.draft);
   render(); window.scrollTo(0, 0);
 }
 
-// ---------- cronometro dell'allenamento ----------
-// Basato sugli orari (non su un contatore): resta giusto anche con lo schermo bloccato o l'app chiusa.
-// timer.acc = millisecondi già accumulati, timer.since = quando è ripartito (null = fermo).
+// ---------- cronometri: allenamento (automatico) e recupero (manuale) ----------
+// Basati sugli orari (non su un contatore): restano giusti anche con lo schermo bloccato o l'app chiusa.
+// Allenamento: da startedAt (Inizia allenamento) fino a Termina e salva.
+// Recupero: rest.acc = millisecondi già accumulati, rest.since = quando è ripartito (null = fermo).
 const timerMs = (t) => (t ? t.acc + (t.since ? Date.now() - t.since : 0) : 0);
 function fmtClock(ms) {
   const sec = Math.floor(ms / 1000), h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60;
@@ -219,15 +220,24 @@ function fmtDur(sec) {
 }
 const sessionSec = (s) => s.durationSec ?? (s.durationMin != null ? s.durationMin * 60 : null);
 
-function timerHTML(t) {
-  const running = !!t.since, ms = timerMs(t);
-  return `<span class="t-time${running ? ' on' : ''}" data-timer>${fmtClock(ms)}</span>
-    <button class="btn sm ${running ? '' : 'primary'}" data-act="t-toggle">${running ? '⏸ Pausa' : ms ? '▶ Riprendi' : '▶ Avvia'}</button>
-    <button class="btn sm" data-act="t-reset" ${ms ? '' : 'disabled'}>↺ Azzera</button>`;
+function timersHTML(d) {
+  const t = d.rest, running = !!t.since, ms = timerMs(t);
+  return `<div class="tbox"><div class="tl">Allenamento</div><div class="tv" data-clock="total">${fmtClock(Date.now() - d.startedAt)}</div></div>
+    <div class="tbox grow"><div class="tl">Recupero</div><div class="tv rest${running ? ' on' : ''}" data-clock="rest">${fmtClock(ms)}</div></div>
+    <button class="btn sm ${running ? '' : 'primary'}" data-act="t-toggle" aria-label="${running ? 'Pausa' : 'Avvia'} recupero">${running ? '⏸' : '▶'}</button>
+    <button class="btn sm" data-act="t-reset" aria-label="Azzera recupero" ${ms || running ? '' : 'disabled'}>↺</button>`;
+}
+function refreshTimers(d) {
+  const box = $view.querySelector('[data-timer-box]');
+  if (box) box.innerHTML = timersHTML(d);
 }
 setInterval(() => {
-  const el = document.querySelector('[data-timer]');
-  if (el && state.draft?.timer) el.textContent = fmtClock(timerMs(state.draft.timer));
+  const d = state.draft;
+  if (!d) return;
+  const total = document.querySelector('[data-clock=total]');
+  const rest = document.querySelector('[data-clock=rest]');
+  if (total) total.textContent = fmtClock(Date.now() - d.startedAt);
+  if (rest && d.rest) rest.textContent = fmtClock(timerMs(d.rest));
 }, 500);
 
 let saveTimer;
@@ -247,7 +257,7 @@ function setRowHTML(ei, si, s) {
 
 function renderSession() {
   const d = state.draft;
-  d.timer ||= { acc: 0, since: null }; // bozze iniziate prima del cronometro
+  d.rest ||= { acc: 0, since: null }; // bozze iniziate prima del cronometro di recupero
   const ex = state.exercises;
   $view.innerHTML = `
     <div class="card"><div class="row"><div class="grow"><h3>${esc(d.workoutName)} · Settimana ${d.week}</h3>
@@ -274,7 +284,7 @@ function renderSession() {
       </div>`;
     }).join('')}
     <div class="sticky-actions col">
-      <div class="row timer" data-timer-box>${timerHTML(d.timer)}</div>
+      <div class="row timer" data-timer-box>${timersHTML(d)}</div>
       <div class="row"><button class="btn danger" data-act="cancel">Annulla</button>
       <button class="btn primary grow" data-act="finish">Termina e salva</button></div>
     </div>`;
@@ -299,6 +309,8 @@ function renderSession() {
       s.done = !s.done;
       if (s.done && !s.reps && s.ph) { s.reps = s.ph; row.querySelector('[data-f=reps]').value = s.reps; }
       row.classList.toggle('done', s.done);
+      // serie fatta: il recupero riparte da zero
+      if (s.done) { d.rest = { acc: 0, since: Date.now() }; refreshTimers(d); }
       saveDraftSoon();
     } else if (act === 'add' || act === 'rm') {
       const e = d.entries[+b.dataset.e];
@@ -307,15 +319,12 @@ function renderSession() {
       saveDraftSoon();
       const y = window.scrollY; renderSession(); window.scrollTo(0, y);
     } else if (act === 't-toggle' || act === 't-reset') {
-      const t = d.timer;
+      const t = d.rest;
       if (act === 't-toggle') {
         if (t.since) { t.acc += Date.now() - t.since; t.since = null; } else t.since = Date.now();
-      } else {
-        if (timerMs(t) >= 60000 && !confirm('Azzerare il cronometro?')) return;
-        t.acc = 0; t.since = null;
-      }
+      } else { t.acc = 0; t.since = null; }
       DB.setMeta('draft', d);
-      $view.querySelector('[data-timer-box]').innerHTML = timerHTML(t);
+      refreshTimers(d);
     } else if (act === 'cancel') {
       if (confirm('Annullare questo allenamento? I dati inseriti andranno persi.')) {
         state.draft = null; await DB.delMeta('draft'); render();
@@ -324,12 +333,10 @@ function renderSession() {
   };
 }
 
-// Durata: quella del cronometro; se non è stato usato, il tempo dall'inizio (solo se plausibile, sotto le 4 ore).
+// Durata dell'allenamento: da "Inizia allenamento" a "Termina e salva".
 function sessionDuration(d) {
-  const ms = timerMs(d.timer);
-  if (ms >= 1000) return { durationSec: Math.round(ms / 1000), durationMin: Math.round(ms / 60000), durationFrom: 'timer' };
-  const wall = Date.now() - d.startedAt;
-  return wall < 4 * 3600e3 ? { durationSec: Math.round(wall / 1000), durationMin: Math.round(wall / 60000), durationFrom: 'stima' } : {};
+  const ms = Date.now() - d.startedAt;
+  return { durationSec: Math.round(ms / 1000), durationMin: Math.round(ms / 60000) };
 }
 
 async function finishSession() {
@@ -432,7 +439,7 @@ function renderHistory() {
       ${open ? `<div class="sess-detail">
         ${s.entries.map((e) => `<div class="ex"><b>${esc(e.name)}</b>${e.prescr ? ` <span class="pill">${esc(e.prescr)}</span>` : ''}
           <div class="sets-txt">${esc(setsText(e.sets))}${e.note ? ` — ${esc(e.note)}` : ''}</div></div>`).join('')}
-        ${s.program || sessionSec(s) ? `<p class="muted small">${esc(s.program || '')}${sessionSec(s) ? `${s.program ? ' · ' : ''}durata ${fmtDur(sessionSec(s))}${s.durationFrom === 'stima' ? ' (stimata: cronometro non usato)' : ''}` : ''}</p>` : ''}
+        ${s.program || sessionSec(s) ? `<p class="muted small">${esc(s.program || '')}${sessionSec(s) ? `${s.program ? ' · ' : ''}durata ${fmtDur(sessionSec(s))}` : ''}</p>` : ''}
         <button class="btn sm danger" data-del="${esc(s.id)}">Elimina sessione</button>
       </div>` : ''}
     </div>`;

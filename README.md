@@ -70,13 +70,16 @@ formattazione, note, foglio ALIMENTAZIONE.
   prima di questa funzione, reimportalo una volta.
 - Se reimporti il file esportato, le settimane già registrate nell'app non vengono duplicate.
 
-## Cronometro e durata
+## Cronometri e durata
 
-Durante l'allenamento, nella barra in basso c'è un cronometro: **Avvia**, **Pausa**/**Riprendi** e **Azzera**
-(chiede conferma se è passato più di un minuto). Si basa sull'orario, quindi resta giusto anche con lo schermo
-bloccato o chiudendo l'app. Con **Termina e salva** la durata finisce nello **Storico** (⏱ 52 min).
-Se il cronometro non è stato usato, la durata è stimata dal tempo trascorso dall'inizio (solo sotto le 4 ore).
-La durata è anche nel backup (colonna *Durata (min)* del foglio Storico).
+Durante l'allenamento, nella barra in basso ci sono due cronometri:
+
+- **Allenamento**: parte da solo con **Inizia allenamento** e si ferma con **Termina e salva**.
+  È la durata salvata nello **Storico** (⏱ 52 min) e nel backup (colonna *Durata (min)* del foglio Storico).
+- **Recupero**, per la pausa tra le serie: **▶** avvia, **⏸** mette in pausa, **↺** azzera.
+  Quando segni una serie come fatta (✓) riparte da zero da solo.
+
+Si basano sull'orario: restano giusti anche con lo schermo bloccato o chiudendo l'app.
 
 ## Più programmi (N°1, N°2, … N°15)
 

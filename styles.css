@@ -177,8 +177,12 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .imp + .imp { border-top: 1px solid var(--line); }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field.date-sm { width: auto; min-height: 42px; padding: 0 10px; font-size: 16px; }
-/* cronometro dell'allenamento */
+/* cronometri: allenamento (automatico) e recupero */
 .sticky-actions.col { flex-direction: column; align-items: stretch; }
 .timer { gap: 8px; }
-.t-time { flex: 1; font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .02em; color: var(--muted); }
-.t-time.on { color: var(--accent); }
+.timer .btn.sm { min-width: 48px; font-size: 18px; }
+.tbox { min-width: 0; }
+.tl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.tv { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.tv.rest { font-size: 30px; color: var(--muted); }
+.tv.rest.on { color: var(--accent); }
