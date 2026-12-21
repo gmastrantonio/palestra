@@ -190,11 +190,14 @@ async function startSession(w, week, date) {
     const last = lastEntry(it.exId);
     const lastSets = last ? last.entry.sets : [];
     const n = pr.sets || lastSets.length || 3;
-    const repsPh = (pr.reps.match(/^\d+/) || [''])[0];
+    // obiettivo del coach: "8-12" resta un intervallo, "10" un numero
+    const target = (pr.reps.match(/^\d+(?:-\d+)?/) || [''])[0];
     const sets = Array.from({ length: n }, (_, i) => {
       const ls = lastSets[i] || lastSets[lastSets.length - 1];
       const wt = ls?.weight ?? pr.weight ?? it.refWeight;
-      return { weight: wt != null ? String(wt).replace('.', ',') : '', reps: '', ph: ls ? String(ls.reps) : repsPh, done: false };
+      // ph = segnaposto mostrato; auto = numero usato se si preme ✓ senza scrivere
+      const auto = ls ? String(ls.reps) : (target.match(/^\d+/) || [''])[0];
+      return { weight: wt != null ? String(wt).replace('.', ',') : '', reps: '', ph: target || auto, auto, done: false };
     });
     return { exId: it.exId, name: it.name, prescr, technique: it.technique, notes: it.notes, refText: it.refText, sets, note: '' };
   });
@@ -307,14 +310,15 @@ function renderSession() {
       const row = b.closest('.set-row');
       const s = d.entries[+row.dataset.e].sets[+row.dataset.s];
       s.done = !s.done;
-      if (s.done && !s.reps && s.ph) { s.reps = s.ph; row.querySelector('[data-f=reps]').value = s.reps; }
+      const auto = s.auto ?? (/^\d+$/.test(s.ph || '') ? s.ph : ''); // bozze vecchie: ph era un numero
+      if (s.done && !s.reps && auto) { s.reps = auto; row.querySelector('[data-f=reps]').value = s.reps; }
       row.classList.toggle('done', s.done);
       // serie fatta: il recupero riparte da zero
       if (s.done) { d.rest = { acc: 0, since: Date.now() }; refreshTimers(d); }
       saveDraftSoon();
     } else if (act === 'add' || act === 'rm') {
       const e = d.entries[+b.dataset.e];
-      if (act === 'add') { const l = e.sets[e.sets.length - 1] || {}; e.sets.push({ weight: l.weight || '', reps: '', ph: l.ph || '', done: false }); }
+      if (act === 'add') { const l = e.sets[e.sets.length - 1] || {}; e.sets.push({ weight: l.weight || '', reps: '', ph: l.ph || '', auto: l.auto, done: false }); }
       else if (e.sets.length > 1) e.sets.pop();
       saveDraftSoon();
       const y = window.scrollY; renderSession(); window.scrollTo(0, y);
@@ -344,7 +348,7 @@ async function finishSession() {
   const entries = d.entries.map((e) => ({
     exId: e.exId, name: e.name, prescr: e.prescr, note: e.note.trim(),
     sets: e.sets
-      .map((s) => ({ reps: toNum(s.reps) ?? (s.done ? toNum(s.ph) : null), weight: toNum(s.weight) }))
+      .map((s) => ({ reps: toNum(s.reps) ?? (s.done ? toNum(s.auto ?? s.ph) : null), weight: toNum(s.weight) }))
       .filter((s) => s.reps > 0),
   })).filter((e) => e.sets.length);
   if (!entries.length) {

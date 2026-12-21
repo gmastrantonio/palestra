@@ -11,9 +11,9 @@ const Excel = (() => {
   // "3x8-10 60kg" -> { sets: 3, reps: "8-10", weight: 60 }
   function parsePrescr(text) {
     const s = clean(text);
-    const m = s.match(/(\d+)\s*[xX]\s*(\d+(?:\s*[-–]\s*\d+)?'?(?:\s*\+\s*(?:max|\d+(?:-\d+)?))?)/i);
+    const m = s.match(/(\d+)\s*[xX]\s*(\d+(?:\s*[-–/÷]\s*\d+)?'?(?:\s*\+\s*(?:max|\d+(?:-\d+)?))?)/i);
     const w = s.match(/(\d+(?:[.,]\d+)?)\s*kg/i);
-    return { text: s, sets: m ? +m[1] : null, reps: m ? m[2].replace(/\s+/g, '') : '', weight: w ? num(w[1]) : null };
+    return { text: s, sets: m ? +m[1] : null, reps: m ? m[2].replace(/\s+/g, '').replace(/[–/÷]/g, '-') : '', weight: w ? num(w[1]) : null };
   }
 
   // Peso di riferimento dalla colonna A ("45kg --> 47kg", "35kg - manubri 28kg", "Manubri 16kg").
