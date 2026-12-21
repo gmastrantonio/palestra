@@ -1,7 +1,8 @@
 // Palestra PWA: interfaccia e logica.
 const state = {
   tab: 'train',
-  program: '',
+  program: '',       // id del programma in uso (es. "PROGRAMMA N°15")
+  programs: [],      // tutti i programmi importati, dal più vecchio al più recente
   exercises: new Map(),
   workouts: [],
   sessions: [],
@@ -9,6 +10,7 @@ const state = {
   coach: null,       // file Excel del coach (copia originale + posizioni delle celle)
   pending: null,     // import in attesa di conferma
   progressEx: null,  // esercizio selezionato nei progressi
+  progressProg: 'all', // programma mostrato nei progressi ('all' = tutti)
   openSession: null, // sessione espansa nello storico
   preStart: null,    // scheda scelta, prima di iniziare
 };
@@ -27,15 +29,60 @@ function toast(msg) {
   clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 2600);
 }
 
+const byNumber = (a, b) => (a.number ?? 1e9) - (b.number ?? 1e9) || (a.importedAt || 0) - (b.importedAt || 0);
+const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const mondayOf = (iso) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+const activeProgram = () => state.programs.find((p) => p.id === state.program) || null;
+// "N°15" per i programmi numerati, altrimenti il nome
+function progLabel(nameOrProg) {
+  const p = typeof nameOrProg === 'string' ? state.programs.find((x) => x.id === nameOrProg) : nameOrProg;
+  const n = p ? p.number : Excel.programNumber(nameOrProg);
+  return n != null ? 'N°' + n : (p ? p.name : nameOrProg) || '—';
+}
+
 async function loadAll() {
-  const [ex, wo, se] = await Promise.all([DB.all('exercises'), DB.all('workouts'), DB.all('sessions')]);
+  let programs = await DB.all('programs');
+  if (!programs.length) programs = await migrateV1();
+  const [ex, se] = await Promise.all([DB.all('exercises'), DB.all('sessions')]);
   state.exercises = new Map(ex.map((e) => [e.id, e]));
-  state.workouts = wo.sort((a, b) => a.order - b.order);
   state.sessions = se.sort(byDateDesc);
-  state.program = (await DB.getMeta('program')) || '';
+  state.programs = programs.sort(byNumber);
+  let active = (await DB.getMeta('program')) || '';
+  if (!programs.some((p) => p.id === active)) active = programs.length ? programs[programs.length - 1].id : '';
+  state.program = active;
+  const p = activeProgram();
+  state.workouts = p ? [...p.workouts].sort((a, b) => a.order - b.order) : [];
+  state.coach = p?.coach ? { ...p.coach, program: p.id } : null;
   state.draft = (await DB.getMeta('draft')) || null;
-  state.coach = (await DB.getMeta('coachFile')) || null;
-  document.getElementById('programName').textContent = state.program;
+  document.getElementById('programName').textContent = p ? p.name : '';
+}
+
+// Dalla prima versione (un solo programma: schede in "workouts", file del coach in meta)
+async function migrateV1() {
+  const wo = await DB.all('workouts');
+  if (!wo.length) return [];
+  const name = (await DB.getMeta('program')) || 'Programma';
+  const coach = await DB.getMeta('coachFile');
+  const first = (await DB.all('sessions')).filter((s) => s.imported && s.program === name).map((s) => s.date).sort()[0];
+  const p = {
+    id: name, name, number: Excel.programNumber(name), workouts: wo.map((w) => ({ ...w, program: name })),
+    coach: coach ? { name: coach.name, data: coach.data, layout: coach.layout } : null,
+    week1: first ? mondayOf(first) : '', weeks: Math.max(4, ...wo.flatMap((w) => w.items.map((i) => i.weeks.length))),
+    importedAt: coach?.importedAt || Date.now(),
+  };
+  await DB.run(['programs', 'workouts', 'meta'], (t) => {
+    t.objectStore('programs').put(p);
+    t.objectStore('workouts').clear();
+    t.objectStore('meta').delete('coachFile');
+  });
+  return [p];
+}
+
+async function useProgram(id) {
+  await DB.setMeta('program', id);
+  await loadAll();
+  toast('In uso: ' + (activeProgram()?.name || id));
+  render();
 }
 
 // ---------- calcoli ----------
@@ -88,13 +135,19 @@ function renderTrain() {
     return;
   }
   if (state.preStart) return renderPreStart();
-  $view.innerHTML = `<p class="muted small">Scegli la scheda di oggi</p><div class="big-list">${state.workouts.map((w) => {
+  const picker = state.programs.length > 1 ? `<label class="lbl">Programma</label>
+    <select class="field" data-act="prog">${[...state.programs].reverse().map((p) =>
+      `<option value="${esc(p.id)}" ${p.id === state.program ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+    <div style="height:14px"></div>` : '';
+  $view.innerHTML = `${picker}<p class="muted small">Scegli la scheda di oggi</p><div class="big-list">${state.workouts.map((w) => {
     const last = state.sessions.find((s) => s.workoutName === w.name);
     return `<button class="big-choice" data-w="${esc(w.id)}">
       <div><div class="name">${esc(w.name)}</div>
       <div class="muted small">${w.items.length} esercizi · prossima: sett. ${suggestWeek(w)}${last ? ' · ultima ' + fmtDate(last.date) : ''}</div></div>
       <span class="chev">›</span></button>`;
   }).join('')}</div>`;
+  const sel = $view.querySelector('[data-act=prog]');
+  if (sel) sel.onchange = () => useProgram(sel.value);
   $view.querySelectorAll('[data-w]').forEach((b) => (b.onclick = () => {
     const w = state.workouts.find((x) => x.id === b.dataset.w);
     state.preStart = { workoutId: w.id, week: suggestWeek(w), date: todayISO() };
@@ -266,8 +319,17 @@ function renderProgress() {
   const list = [...withHist].sort((a, b) => a[1].localeCompare(b[1], 'it'));
   if (!withHist.has(state.progressEx)) state.progressEx = list[0][0];
   const id = state.progressEx;
-  const rows = state.sessions.filter((s) => s.entries.some((e) => e.exId === id))
+  const all = state.sessions.filter((s) => s.entries.some((e) => e.exId === id));
+  // programmi in cui compare l'esercizio, dal più recente
+  const progs = [...new Set(all.map((s) => s.program || ''))]
+    .sort((a, b) => byNumber(state.programs.find((p) => p.id === b) || { number: Excel.programNumber(b) }, state.programs.find((p) => p.id === a) || { number: Excel.programNumber(a) }));
+  if (state.progressProg !== 'all' && !progs.includes(state.progressProg)) state.progressProg = 'all';
+  const rows = all.filter((s) => state.progressProg === 'all' || (s.program || '') === state.progressProg)
     .map((s) => ({ s, e: s.entries.find((x) => x.exId === id) })).reverse(); // dal più vecchio
+  // dove inizia ogni programma, per le linee verticali sui grafici
+  const marks = [];
+  rows.forEach(({ s }, i) => { if (!i || (rows[i - 1].s.program || '') !== (s.program || '')) marks.push({ x: new Date(s.date + 'T12:00:00'), label: progLabel(s.program) }); });
+  const chartOpts = marks.length > 1 ? { marks } : {};
   const maxPts = rows.map(({ s, e }) => ({ x: new Date(s.date + 'T12:00:00'), y: entryMax(e) })).filter((p) => Number.isFinite(p.y));
   const volPts = rows.map(({ s, e }) => ({ x: new Date(s.date + 'T12:00:00'), y: entryVolume(e) })).filter((p) => p.y > 0);
   const best = maxPts.length ? Math.max(...maxPts.map((p) => p.y)) : null;
@@ -276,6 +338,9 @@ function renderProgress() {
   $view.innerHTML = `
     <label class="lbl">Esercizio</label>
     <select class="field" data-act="ex">${list.map(([k, n]) => `<option value="${esc(k)}" ${k === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+    ${progs.length > 1 ? `<div style="height:10px"></div><label class="lbl">Programma</label>
+    <select class="field" data-act="pp"><option value="all">Tutti i programmi (${progs.length})</option>${progs.map((k) =>
+      `<option value="${esc(k)}" ${k === state.progressProg ? 'selected' : ''}>${esc(k || 'Senza programma')}</option>`).join('')}</select>` : ''}
     <div style="height:12px"></div>
     <div class="stats">
       <div class="stat"><div class="v">${fmtKg(best)}</div><div class="k">record kg</div></div>
@@ -287,14 +352,17 @@ function renderProgress() {
     <h2>Volume (kg × ripetizioni)</h2>
     <div class="card"><div class="chart-wrap"><canvas id="cVol"></canvas></div></div>
     <h2>Sessioni</h2>
-    <div class="card"><table class="tbl"><thead><tr><th>Data</th><th>Serie</th><th class="r">Max</th><th class="r">Vol.</th></tr></thead><tbody>
+    <div class="card"><table class="tbl"><thead><tr><th>Data</th><th>Progr.</th><th>Serie</th><th class="r">Max</th><th class="r">Vol.</th></tr></thead><tbody>
       ${[...rows].reverse().map(({ s, e }) => `<tr><td>${new Date(s.date + 'T12:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit' })}</td>
+        <td class="small muted">${esc(progLabel(s.program))}</td>
         <td class="small">${esc(setsText(e.sets))}</td><td class="r">${fmtKg(Number.isFinite(entryMax(e)) ? entryMax(e) : null)}</td><td class="r">${fmtKg(entryVolume(e) || null)}</td></tr>`).join('')}
     </tbody></table></div>`;
   $view.querySelector('[data-act=ex]').onchange = (e) => { state.progressEx = e.target.value; renderProgress(); };
+  const pp = $view.querySelector('[data-act=pp]');
+  if (pp) pp.onchange = () => { state.progressProg = pp.value; renderProgress(); };
   requestAnimationFrame(() => {
-    drawLineChart(document.getElementById('cMax'), maxPts, { color: '#ff7a1a', unit: ' kg' });
-    drawLineChart(document.getElementById('cVol'), volPts, { color: '#4aa8ff' });
+    drawLineChart(document.getElementById('cMax'), maxPts, { color: '#ff7a1a', unit: ' kg', ...chartOpts });
+    drawLineChart(document.getElementById('cVol'), volPts, { color: '#4aa8ff', ...chartOpts });
   });
 }
 window.addEventListener('resize', () => { if (state.tab === 'progress') renderProgress(); });
@@ -305,10 +373,12 @@ function renderHistory() {
     $view.innerHTML = `<div class="empty"><div class="big">🗓️</div><p>Nessun allenamento registrato.</p></div>`;
     return;
   }
-  $view.innerHTML = state.sessions.map((s) => {
+  $view.innerHTML = state.sessions.map((s, i) => {
     const vol = s.entries.reduce((v, e) => v + entryVolume(e), 0);
     const open = state.openSession === s.id;
-    return `<div class="card">
+    const head = !i || (state.sessions[i - 1].program || '') !== (s.program || '')
+      ? `<div class="grp"><span>${esc(s.program || 'Senza programma')}</span>${s.program === state.program ? '<span class="pill acc">in uso</span>' : ''}</div>` : '';
+    return `${head}<div class="card">
       <button class="sess-sum" data-open="${esc(s.id)}">
         <div><b>${esc(s.workoutName)}</b>${s.week ? ` <span class="muted">· sett. ${s.week}</span>` : ''}
           <div class="muted small">${fmtDate(s.date)} · ${s.entries.length} esercizi${vol ? ` · ${fmtKg(vol)} kg vol.` : ''}${s.imported ? ' · da Excel' : ''}</div></div>
@@ -347,29 +417,23 @@ function renderData() {
   const p = state.pending;
   $view.onclick = null; $view.oninput = null;
   $view.innerHTML = `
-    <div class="card stack">
-      <h3>Programma attivo</h3>
-      <div>${state.program ? esc(state.program) : '<span class="muted">nessuno</span>'}</div>
-      <div class="muted small">${state.workouts.length} schede · ${state.exercises.size} esercizi · ${state.sessions.length} sessioni salvate</div>
-    </div>
+    <h2 style="margin-top:4px">Programmi</h2>
+    ${programsHTML()}
 
     <h2>Importa da Excel</h2>
     <div class="card stack">
-      <p class="small muted">Carica il programma del coach (foglio ALLENAMENTO con i blocchi GIORNO 1, 2, …) oppure un backup esportato da questa app.
-      Un nuovo programma sostituisce le schede ma mantiene esercizi e storico.</p>
+      <p class="small muted">Carica i programmi del coach (foglio ALLENAMENTO con i blocchi GIORNO 1, 2, …), anche tutti: ognuno resta salvato
+      con il suo numero (N°1, N°2, …) e scegli tu quale usare. Puoi caricare anche un backup esportato da questa app.</p>
       <label class="btn primary block">Scegli file Excel<input type="file" accept=".xlsx,.xls,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden data-act="file"></label>
       ${p ? previewHTML(p) : ''}
     </div>
 
     <h2>Backup</h2>
     <div class="card stack">
-      <p class="small muted">Esporta tutto (schede, esercizi, storico) in un file Excel. Fallo ogni tanto e salvalo su File/iCloud: i dati restano solo su questo telefono.</p>
+      <p class="small muted">Esporta tutto (programmi, esercizi, storico) in un file Excel. Fallo ogni tanto e salvalo su File/iCloud: i dati restano solo su questo telefono.</p>
       <button class="btn block" data-act="export">Esporta in Excel</button>
       <div class="muted small" id="persist"></div>
     </div>
-
-    <h2>Excel del coach</h2>
-    <div class="card stack">${coachHTML()}</div>
 
     <h2>Zona pericolosa</h2>
     <div class="card"><button class="btn danger block" data-act="wipe">Cancella tutti i dati</button></div>
@@ -378,8 +442,9 @@ function renderData() {
   $view.querySelector('[data-act=file]').onchange = onFile;
   $view.querySelector('[data-act=export]').onclick = exportBackup;
   $view.querySelector('[data-act=wipe]').onclick = wipeAll;
-  const ce = $view.querySelector('[data-act=coach-export]');
-  if (ce) ce.onclick = exportCoach;
+  $view.querySelectorAll('[data-use]').forEach((b) => (b.onclick = () => useProgram(b.dataset.use)));
+  $view.querySelectorAll('[data-coach]').forEach((b) => (b.onclick = () => exportCoach(b.dataset.coach)));
+  $view.querySelectorAll('[data-delprog]').forEach((b) => (b.onclick = () => deleteProgram(b.dataset.delprog)));
   if (p) {
     $view.querySelector('[data-act=confirm]').onclick = applyImport;
     $view.querySelector('[data-act=discard]').onclick = () => { state.pending = null; renderData(); };
@@ -387,26 +452,67 @@ function renderData() {
     if (d) d.onchange = (e) => (p.week1 = e.target.value);
     const h = $view.querySelector('[data-act=hist]');
     if (h) h.onchange = (e) => (p.withHistory = e.target.checked);
+    const a = $view.querySelector('[data-act=active]');
+    if (a) a.onchange = (e) => (p.makeActive = e.target.checked);
   }
   showPersist();
 }
 
-function coachHTML() {
-  const c = state.coach;
-  if (!c) {
-    return `<p class="small muted">Importa il programma del coach (Importa da Excel, qui sopra) per poter riscrivere
-      le ripetizioni nello stesso file, nelle colonne dopo la Settimana 4.</p>`;
+const coachCells = (p) => (p.coach ? Coach.plan({ ...p.coach, program: p.id }, p.workouts, state.sessions) : []);
+const fmtShort = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit' });
+
+function programsHTML() {
+  if (!state.programs.length) {
+    return '<div class="card"><p class="muted small">Nessun programma caricato: importa l\'Excel del coach qui sotto.</p></div>';
   }
-  const cells = Coach.plan(c, state.workouts, state.sessions);
-  const weeks = [...new Set(cells.map((x) => x.week))].sort((a, b) => a - b);
-  const cols = [...new Set(cells.map((x) => Coach.colName(x.c)))].sort();
-  return `<p class="small muted">Scrive le ripetizioni registrate nell'app dentro <b>${esc(c.name)}</b>, nella colonna della settimana
-    (settimana 1 = colonna ${Coach.colName(Object.values(c.layout.workouts)[0]?.logCol0 ?? 10)}, poi una colonna a destra per ogni settimana).
-    Il resto del file resta com'è.</p>
-    <div class="small">${cells.length
-      ? `${cells.length} celle da scrivere · settimana ${weeks.join(', ')} · colonne ${cols.join(', ')}`
-      : '<span class="muted">Ancora nessun allenamento registrato nell\'app per questo programma.</span>'}</div>
-    <button class="btn block" data-act="coach-export" ${cells.length ? '' : 'disabled'}>Esporta nell'Excel del coach</button>`;
+  const rows = [...state.programs].reverse().map((p) => {
+    const on = p.id === state.program;
+    const ses = state.sessions.filter((s) => s.program === p.id);
+    const dates = ses.map((s) => s.date).sort();
+    const when = dates.length ? `${fmtShort(dates[0])} → ${fmtShort(dates[dates.length - 1])}` : p.week1 ? `dal ${fmtShort(p.week1)}` : '';
+    const cells = coachCells(p);
+    return `<div class="prog${on ? ' on' : ''}">
+      <div class="row"><div class="prog-n">${esc(progLabel(p))}</div>
+        <div class="grow"><b>${esc(p.name)}</b>${on ? ' <span class="pill acc">in uso</span>' : ''}
+        <div class="muted small">${p.workouts.length} schede · ${ses.length} sessioni${when ? ' · ' + when : ''}</div></div></div>
+      <div class="row wrap">
+        ${on ? '' : `<button class="btn sm" data-use="${esc(p.id)}">Usa questo</button>`}
+        ${p.coach ? `<button class="btn sm" data-coach="${esc(p.id)}" ${cells.length ? '' : 'disabled'}>Excel coach${cells.length ? ` (${cells.length})` : ''}</button>` : ''}
+        <button class="btn sm danger" data-delprog="${esc(p.id)}">Elimina</button>
+      </div></div>`;
+  }).join('');
+  return `<div class="card">${rows}
+    <p class="muted small" style="margin-top:10px"><b>Excel coach</b>: riscrive le ripetizioni registrate nell'app nello stesso file del coach,
+    nella colonna della settimana (1 = K, 2 = L, 3 = M, 4 = N). Il numero tra parentesi indica le celle da scrivere.</p></div>`;
+}
+
+// Lunedì della settimana 1 proposto per un programma: quello già salvato, oppure stimato dai programmi vicini
+function guessWeek1(r) {
+  const same = state.programs.find((p) => p.id === r.program);
+  if (same?.week1) return { date: same.week1, how: 'data già salvata per questo programma' };
+  const known = state.programs.filter((p) => p.week1 && p.number != null && p.id !== r.program);
+  if (r.number != null && known.length) {
+    const prev = known.filter((p) => p.number < r.number).sort(byNumber).pop();
+    const next = known.filter((p) => p.number > r.number).sort(byNumber)[0];
+    if (prev && (!next || r.number - prev.number <= next.number - r.number)) {
+      return { date: addDays(prev.week1, 7 * (prev.weeks || 4) * (r.number - prev.number)), how: `stimata: dopo ${progLabel(prev)}` };
+    }
+    if (next) return { date: addDays(next.week1, -7 * (r.weeks || 4) * (next.number - r.number)), how: `stimata: prima di ${progLabel(next)}` };
+  }
+  return { date: mondayWeeksAgo(r.logWeeks || 2), how: '' };
+}
+
+async function deleteProgram(id) {
+  const p = state.programs.find((x) => x.id === id);
+  if (!confirm(`Eliminare ${p.name}? Spariscono le sue schede e il file del coach.`)) return;
+  const ses = state.sessions.filter((s) => s.program === id);
+  const alsoSessions = ses.length && confirm(`Eliminare anche le ${ses.length} sessioni di ${p.name} dallo storico?\n\nOK = elimina anche lo storico · Annulla = tieni lo storico`);
+  await DB.run(['programs', 'sessions', 'meta'], (t) => {
+    t.objectStore('programs').delete(id);
+    if (alsoSessions) ses.forEach((s) => t.objectStore('sessions').delete(s.id));
+    if (id === state.program) t.objectStore('meta').delete('program'); // passa al più recente
+  });
+  await loadAll(); toast('Programma eliminato'); renderData();
 }
 
 // Le settimane già registrate nell'app (e magari riesportate nel file del coach) non vanno duplicate.
@@ -424,15 +530,22 @@ function previewHTML(p) {
       <p class="small" style="color:var(--danger)">Il ripristino sostituisce tutti i dati attuali.</p>
       <div class="row"><button class="btn" data-act="discard">Annulla</button><button class="btn primary grow" data-act="confirm">Ripristina</button></div></div>`;
   }
+  const existing = state.programs.find((x) => x.id === r.program);
   return `<div class="card stack" style="background:var(--surface2)">
-    <div><b>${esc(r.program)}</b><div class="small muted">${p.fileName}</div></div>
+    <div><b>${esc(r.program)}</b>${r.number != null ? ` <span class="pill">${esc(progLabel(r.program))}</span>` : ''}<div class="small muted">${esc(p.fileName)}</div></div>
+    ${existing ? '<p class="small">Questo programma è già caricato: verranno aggiornate schede e file del coach. Lo storico resta.</p>' : ''}
+    ${r.number == null ? '<p class="small" style="color:var(--danger)">Nel nome del file non trovo il numero del programma (es. "PROGRAMMA N°15"): verrà messo in fondo all\'elenco.</p>' : ''}
     <div class="small">${r.workouts.map((w) => `${esc(w.name)}: ${w.items.length} esercizi`).join('<br>')}</div>
     ${newImported(r.sessions).length ? `
       <label class="row small"><input type="checkbox" data-act="hist" ${p.withHistory ? 'checked' : ''} style="width:22px;height:22px">
         Importa anche le ripetizioni già annotate (${newImported(r.sessions).length} sessioni${r.sessions.length > newImported(r.sessions).length
           ? `; ${r.sessions.length - newImported(r.sessions).length} già registrate nell'app, saltate` : ''})</label>
       <div><label class="lbl">Lunedì della settimana 1 (serve a datare lo storico)</label>
-      <input type="date" class="field" data-act="w1" value="${p.week1}"></div>` : ''}
+      <input type="date" class="field" data-act="w1" value="${p.week1}">
+      ${p.week1How ? `<div class="small muted" style="margin-top:4px">Data ${esc(p.week1How)}: controlla che sia giusta.</div>` : ''}</div>` : ''}
+    ${state.program && state.program !== r.program ? `
+      <label class="row small"><input type="checkbox" data-act="active" ${p.makeActive ? 'checked' : ''} style="width:22px;height:22px">
+        Usalo come programma in uso (ora: ${esc(activeProgram()?.name || state.program)})</label>` : ''}
     <div class="row"><button class="btn" data-act="discard">Annulla</button><button class="btn primary grow" data-act="confirm">Importa</button></div>
   </div>`;
 }
@@ -442,7 +555,15 @@ async function onFile(ev) {
   if (!file) return;
   try {
     const result = await Excel.read(file);
-    state.pending = { result, fileName: file.name, withHistory: true, week1: mondayWeeksAgo(result.logWeeks || 2) };
+    const pending = { result, fileName: file.name, withHistory: true, week1: mondayWeeksAgo(result.logWeeks || 2), makeActive: true };
+    if (result.kind === 'coach') {
+      const g = guessWeek1(result);
+      pending.week1 = g.date; pending.week1How = g.how;
+      // di norma si passa al nuovo programma solo se è il più recente
+      const newest = Math.max(-1, ...state.programs.filter((x) => x.id !== result.program).map((x) => x.number ?? -1));
+      pending.makeActive = !state.program || state.program === result.program || result.number == null || result.number >= newest;
+    }
+    state.pending = pending;
   } catch (e) {
     console.error(e);
     alert('Non riesco a leggere il file: ' + e.message);
@@ -452,30 +573,39 @@ async function onFile(ev) {
 }
 
 async function applyImport() {
-  const { result: r, withHistory, week1 } = state.pending;
+  const { result: r, withHistory, week1, makeActive, fileName } = state.pending;
+  const ALL = ['exercises', 'programs', 'workouts', 'sessions', 'meta'];
   if (r.kind === 'backup') {
     if (!confirm('Sostituire tutti i dati con quelli del backup?')) return;
-    await DB.run(['exercises', 'workouts', 'sessions', 'meta'], (t) => {
-      ['exercises', 'workouts', 'sessions', 'meta'].forEach((n) => t.objectStore(n).clear());
+    await DB.run(ALL, (t) => {
+      ALL.forEach((n) => t.objectStore(n).clear());
       r.exercises.forEach((e) => t.objectStore('exercises').put(e));
-      r.workouts.forEach((w) => t.objectStore('workouts').put(w));
+      r.programs.forEach((p) => {
+        // un backup senza il file del coach non deve cancellare quello che c'è già
+        const old = state.programs.find((x) => x.id === p.id);
+        t.objectStore('programs').put(p.coach || !old?.coach ? p : { ...p, coach: old.coach });
+      });
       r.sessions.forEach((s) => t.objectStore('sessions').put(s));
       t.objectStore('meta').put({ key: 'program', value: r.program });
-      if (state.coach && state.coach.program === r.program) t.objectStore('meta').put({ key: 'coachFile', value: state.coach });
     });
   } else {
     const sessions = withHistory ? Excel.assignDates(structuredClone(newImported(r.sessions)), week1) : [];
-    await DB.run(['exercises', 'workouts', 'sessions', 'meta'], (t) => {
+    const prog = {
+      id: r.program, name: r.program, number: r.number, weeks: r.weeks,
+      // senza storico la data non è stata mostrata: si tiene quella già salvata, se c'è
+      week1: withHistory ? week1 : state.programs.find((x) => x.id === r.program)?.week1 || week1,
+      workouts: r.workouts.map((w) => ({ ...w, program: r.program })),
+      coach: { name: fileName, data: r.original, layout: r.layout }, importedAt: Date.now(),
+    };
+    await DB.run(['exercises', 'programs', 'sessions', 'meta'], (t) => {
       const exStore = t.objectStore('exercises');
       r.exercises.forEach((e) => {
         const old = state.exercises.get(e.id) || {};
         exStore.put({ ...old, ...Object.fromEntries(Object.entries(e).filter(([, v]) => v !== '')) });
       });
-      t.objectStore('workouts').clear();
-      r.workouts.forEach((w) => t.objectStore('workouts').put(w));
+      t.objectStore('programs').put(prog);
       sessions.forEach((s) => t.objectStore('sessions').put(s));
-      t.objectStore('meta').put({ key: 'program', value: r.program });
-      t.objectStore('meta').put({ key: 'coachFile', value: { name: state.pending.fileName, program: r.program, data: r.original, layout: r.layout, importedAt: Date.now() } });
+      if (makeActive || !state.program) t.objectStore('meta').put({ key: 'program', value: r.program });
     });
   }
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
@@ -487,14 +617,15 @@ async function applyImport() {
 
 async function exportBackup() {
   const buf = Excel.buildBackup({
-    program: state.program, exercises: [...state.exercises.values()], workouts: state.workouts, sessions: state.sessions,
+    program: state.program, programs: state.programs, exercises: [...state.exercises.values()], sessions: state.sessions,
   });
   await shareFile(buf, `palestra-backup-${todayISO()}.xlsx`);
 }
 
-async function exportCoach() {
-  const c = state.coach;
-  const cells = Coach.plan(c, state.workouts, state.sessions);
+async function exportCoach(id) {
+  const p = state.programs.find((x) => x.id === id);
+  const c = { ...p.coach, program: p.id };
+  const cells = coachCells(p);
   let buf;
   try { buf = Coach.build(c, cells); } catch (e) {
     console.error(e); alert('Non riesco a scrivere nel file del coach: ' + e.message); return;
@@ -515,9 +646,10 @@ async function shareFile(buf, name) {
 }
 
 async function wipeAll() {
-  if (!confirm('Cancellare TUTTI i dati (schede, esercizi, storico)? Non si può annullare.')) return;
+  if (!confirm('Cancellare TUTTI i dati (programmi, esercizi, storico)? Non si può annullare.')) return;
   if (!confirm('Sicuro? Hai fatto un backup?')) return;
-  await DB.run(['exercises', 'workouts', 'sessions', 'meta'], (t) => ['exercises', 'workouts', 'sessions', 'meta'].forEach((n) => t.objectStore(n).clear()));
+  const ALL = ['exercises', 'programs', 'workouts', 'sessions', 'meta'];
+  await DB.run(ALL, (t) => ALL.forEach((n) => t.objectStore(n).clear()));
   await loadAll(); toast('Dati cancellati'); renderData();
 }
 

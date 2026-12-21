@@ -1,6 +1,7 @@
 // Grafico a linea minimale su <canvas> (nessuna libreria, funziona offline).
 // points: [{ x: Date, y: number }]
-function drawLineChart(canvas, points, { color = '#ff7a1a', unit = '' } = {}) {
+// marks: [{ x: Date, label }] linee verticali tratteggiate (inizio di ogni programma)
+function drawLineChart(canvas, points, { color = '#ff7a1a', unit = '', marks = [] } = {}) {
   const dpr = window.devicePixelRatio || 1;
   const W = canvas.clientWidth, H = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
@@ -22,7 +23,7 @@ function drawLineChart(canvas, points, { color = '#ff7a1a', unit = '' } = {}) {
   lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
   const fmt = (v) => (step < 1 ? v.toFixed(1) : Math.round(v).toLocaleString('it-IT'));
   const padL = Math.max(...[lo, hi].map((v) => ctx.measureText(fmt(v)).width)) + 12;
-  const padR = 12, padT = 12, padB = 26;
+  const padR = 12, padT = marks.length ? 26 : 12, padB = 26;
 
   const xs = points.map((p) => +p.x);
   let x0 = Math.min(...xs), x1 = Math.max(...xs);
@@ -48,6 +49,24 @@ function drawLineChart(canvas, points, { color = '#ff7a1a', unit = '' } = {}) {
     if (lastX - x < 48) continue;
     ctx.fillText(fmtD(xs[i]), x, H - padB + 8);
     lastX = x;
+  }
+
+  // inizio dei programmi: linea tratteggiata + etichetta in alto (saltando quelle sovrapposte)
+  if (marks.length) {
+    ctx.save();
+    ctx.setLineDash([3, 4]); ctx.strokeStyle = '#4b5260'; ctx.lineWidth = 1;
+    ctx.fillStyle = '#9aa1ad'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.font = '600 11px -apple-system, system-ui, sans-serif';
+    let lastEnd = -Infinity;
+    for (const m of marks) {
+      const x = Math.round(X(+m.x)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(x, 6); ctx.lineTo(x, H - padB); ctx.stroke();
+      const w = ctx.measureText(m.label).width;
+      const tx = Math.min(x + 3, W - padR - w);
+      if (tx > lastEnd + 4) { ctx.fillText(m.label, tx, 4); lastEnd = tx + w; }
+    }
+    ctx.restore();
+    ctx.font = '12px -apple-system, system-ui, sans-serif';
   }
 
   // area + linea

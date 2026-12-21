@@ -1,21 +1,26 @@
 // Archivio locale su IndexedDB.
-// Store: exercises (esercizi), workouts (schede del programma attivo),
-// sessions (allenamenti registrati), meta (programma attivo, bozza sessione).
+// Store: exercises (esercizi), programs (programmi del coach con schede e file originale),
+// sessions (allenamenti registrati), meta (programma in uso, bozza sessione).
+// workouts: usato solo dalla v1 (un programma alla volta), migrato in programs all'avvio.
 const DB = (() => {
   const NAME = 'palestra';
-  const VERSION = 1;
+  const VERSION = 2;
   let db;
 
   function open() {
     return new Promise((resolve, reject) => {
       const req = indexedDB.open(NAME, VERSION);
-      req.onupgradeneeded = () => {
+      req.onupgradeneeded = (ev) => {
         const d = req.result;
-        d.createObjectStore('exercises', { keyPath: 'id' });
-        d.createObjectStore('workouts', { keyPath: 'id' });
-        const s = d.createObjectStore('sessions', { keyPath: 'id' });
-        s.createIndex('date', 'date');
-        d.createObjectStore('meta', { keyPath: 'key' });
+        if (ev.oldVersion < 1) {
+          d.createObjectStore('exercises', { keyPath: 'id' });
+          d.createObjectStore('workouts', { keyPath: 'id' }); // solo per la migrazione dalla v1
+          const s = d.createObjectStore('sessions', { keyPath: 'id' });
+          s.createIndex('date', 'date');
+          d.createObjectStore('meta', { keyPath: 'key' });
+        }
+        // v2: archivio dei programmi (schede + file del coach di ognuno)
+        if (ev.oldVersion < 2) d.createObjectStore('programs', { keyPath: 'id' });
       };
       req.onsuccess = () => { db = req.result; resolve(db); };
       req.onerror = () => reject(req.error);

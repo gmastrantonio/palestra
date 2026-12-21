@@ -45,6 +45,12 @@ const Excel = (() => {
     return { sets, note: words, raw: s };
   }
 
+  // "PROGRAMMA N°15" -> 15 (null se il nome non contiene un numero)
+  function programNumber(name) {
+    const m = String(name || '').match(/(\d+)/);
+    return m ? +m[1] : null;
+  }
+
   function programNameFrom(fileName) {
     const m = fileName.match(/PROGRAMMA\s*N?°?\s*\d+/i);
     return m ? clean(m[0]).toUpperCase() : fileName.replace(/\.[^.]+$/, '');
@@ -62,6 +68,7 @@ const Excel = (() => {
     const workouts = [];
     const sessions = [];
     let maxLogs = 0;
+    let maxWeeks = 0;
 
     for (let r = 0; r < rows.length; r++) {
       const day = clean(rows[r][0]).match(/^GIORNO\s*(\d+)/i);
@@ -75,6 +82,7 @@ const Excel = (() => {
       const cNote = find(/^NOTE/);
       const weekCols = hdr.map((h, i) => (/^SETTIMANA\s*\d+/.test(h) ? i : -1)).filter((i) => i >= 0);
       const lastWeek = Math.max(...weekCols, cEx);
+      maxWeeks = Math.max(maxWeeks, weekCols.length);
 
       // righe esercizio: contigue sotto l'intestazione finché la colonna ESERCIZIO è piena
       const exRows = [];
@@ -140,7 +148,7 @@ const Excel = (() => {
     }
 
     if (!workouts.length) throw new Error('Nessun blocco "GIORNO N" trovato nel file.');
-    return { kind: 'coach', program, exercises: [...exercises.values()], workouts, sessions, logWeeks: maxLogs, layout };
+    return { kind: 'coach', program, number: programNumber(program), weeks: maxWeeks || 4, exercises: [...exercises.values()], workouts, sessions, logWeeks: maxLogs, layout };
   }
 
   // Date per lo storico importato: settimana k parte da week1Start + 7k giorni, giorno N = +N-1.
@@ -165,12 +173,44 @@ const Excel = (() => {
       id: exId(r.Esercizio), name: clean(r.Esercizio), target: clean(r.Target), execution: String(r.Esecuzione || '').trim(),
     })).filter((e) => e.name);
 
+    // Programmi (backup recenti); i backup della prima versione hanno un solo programma, in Info
+    const active = clean(info['Programma in uso'] ?? info.Programma);
+    const programs = new Map();
+    const prog = (name) => {
+      const id = clean(name) || active || 'Programma';
+      if (!programs.has(id)) programs.set(id, { id, name: id, number: programNumber(id), workouts: [], coach: null, week1: '', weeks: 4 });
+      return programs.get(id);
+    };
+    for (const r of sheet('Programmi')) {
+      if (!clean(r.Programma)) continue;
+      const p = prog(r.Programma);
+      p.number = r.Numero === '' ? programNumber(p.id) : +r.Numero;
+      p.week1 = toISODate(r['Lunedì settimana 1']);
+      p.weeks = +r.Settimane || 4;
+      p.importedAt = +r.Importato || Date.now();
+    }
+    // file originali del coach, in pezzi base64
+    const parts = new Map();
+    for (const r of sheet('FileCoach')) {
+      const id = clean(r.Programma);
+      if (!parts.has(id)) parts.set(id, { name: clean(r['Nome file']), layout: r.Posizioni ? JSON.parse(r.Posizioni) : null, chunks: [] });
+      const f = parts.get(id);
+      if (r.Posizioni) f.layout = JSON.parse(r.Posizioni);
+      f.chunks[+r.Parte - 1] = String(r.Dati || '');
+    }
+    for (const [id, f] of parts) {
+      if (f.layout) prog(id).coach = { name: f.name, data: fromBase64(f.chunks.join('')), layout: f.layout };
+    }
+
     const wmap = new Map();
     for (const r of sheet('Schede')) {
-      const key = clean(r.Scheda);
-      if (!key) continue;
+      const name = clean(r.Scheda);
+      if (!name) continue;
+      const p = prog(r.Programma);
+      const key = p.id + '|' + name;
       if (!wmap.has(key)) {
-        wmap.set(key, { id: clean(r['ID scheda']) || 'w' + (wmap.size + 1), name: key, order: wmap.size + 1, program: info.Programma || '', note: clean(r['Nota scheda']), items: [] });
+        const w = { id: clean(r['ID scheda']) || 'w' + (p.workouts.length + 1), name, order: p.workouts.length + 1, program: p.id, note: clean(r['Nota scheda']), items: [] };
+        wmap.set(key, w); p.workouts.push(w);
       }
       const weeks = [];
       for (let k = 1; k <= WEEKS_MAX; k++) if (r['Settimana ' + k] !== undefined) weeks.push(clean(r['Settimana ' + k]));
@@ -184,7 +224,7 @@ const Excel = (() => {
 
     const smap = new Map();
     for (const r of sheet('Storico')) {
-      const id = clean(r['ID sessione']) || `${r.Data}_${r.Scheda}`;
+      const id = clean(r['ID sessione']) || `${r.Data}_${r.Programma}_${r.Scheda}`;
       if (!smap.has(id)) {
         smap.set(id, {
           id, date: toISODate(r.Data), program: clean(r.Programma), workoutId: '', workoutName: clean(r.Scheda),
@@ -201,10 +241,11 @@ const Excel = (() => {
       e.sets.push(set);
     }
     for (const s of smap.values()) {
-      const w = [...wmap.values()].find((x) => x.name === s.workoutName);
+      const w = wmap.get(s.program + '|' + s.workoutName) || [...wmap.values()].find((x) => x.name === s.workoutName);
       if (w) s.workoutId = w.id;
     }
-    return { kind: 'backup', program: info.Programma || '', exercises, workouts: [...wmap.values()], sessions: [...smap.values()] };
+    const list = [...programs.values()];
+    return { kind: 'backup', program: active || (list[0]?.id ?? ''), programs: list, exercises, workouts: list.flatMap((p) => p.workouts), sessions: [...smap.values()] };
   }
 
   function toISODate(v) {
@@ -227,7 +268,20 @@ const Excel = (() => {
     return r;
   }
 
-  function buildBackup({ program, exercises, workouts, sessions }) {
+  function toBase64(u8) {
+    let s = '';
+    for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+  function fromBase64(b64) {
+    const s = atob(b64);
+    const u8 = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i);
+    return u8;
+  }
+
+  function buildBackup({ program, programs, exercises, sessions }) {
+    const workouts = programs.flatMap((p) => p.workouts.map((w) => ({ ...w, program: p.id })));
     const wb = XLSX.utils.book_new();
     const add = (name, rows, cols) => {
       const ws = XLSX.utils.json_to_sheet(rows, cols ? { header: cols } : undefined);
@@ -235,18 +289,22 @@ const Excel = (() => {
       XLSX.utils.book_append_sheet(wb, ws, name);
     };
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
-      ['App', 'Palestra PWA'], ['Programma', program || ''], ['Esportato', new Date().toISOString()],
-      ['Sessioni', sessions.length], ['Esercizi', exercises.length],
+      ['App', 'Palestra PWA'], ['Programma in uso', program || ''], ['Esportato', new Date().toISOString()],
+      ['Programmi', programs.length], ['Sessioni', sessions.length], ['Esercizi', exercises.length],
     ]), 'Info');
+    add('Programmi', programs.map((p) => ({
+      Programma: p.id, Numero: p.number ?? '', 'Lunedì settimana 1': p.week1 || '', Settimane: p.weeks || '',
+      'File coach': p.coach?.name || '', Importato: p.importedAt || '',
+    })), ['Programma', 'Numero', 'Lunedì settimana 1', 'Settimane', 'File coach', 'Importato']);
 
     const nWeeks = Math.max(4, ...workouts.flatMap((w) => w.items.map((i) => i.weeks.length)));
     const weekCols = Array.from({ length: nWeeks }, (_, k) => 'Settimana ' + (k + 1));
     add('Esercizi', exercises.map((e) => ({ Esercizio: e.name, Target: e.target, Esecuzione: e.execution })), ['Esercizio', 'Target', 'Esecuzione']);
-    add('Schede', [...workouts].sort((a, b) => a.order - b.order).flatMap((w) => w.items.map((it, i) => {
-      const row = { 'ID scheda': w.id, Scheda: w.name, Ordine: i + 1, Esercizio: it.name };
+    add('Schede', workouts.flatMap((w) => w.items.map((it, i) => {
+      const row = { Programma: w.program, 'ID scheda': w.id, Scheda: w.name, Ordine: i + 1, Esercizio: it.name };
       weekCols.forEach((c, k) => (row[c] = it.weeks[k] || ''));
       return Object.assign(row, { Tecnica: it.technique, Note: it.notes, 'Peso riferimento': it.refText, 'Nota scheda': w.note || '' });
-    })), ['ID scheda', 'Scheda', 'Ordine', 'Esercizio', ...weekCols, 'Tecnica', 'Note', 'Peso riferimento', 'Nota scheda']);
+    })), ['Programma', 'ID scheda', 'Scheda', 'Ordine', 'Esercizio', ...weekCols, 'Tecnica', 'Note', 'Peso riferimento', 'Nota scheda']);
 
     const hist = [];
     for (const s of [...sessions].sort((a, b) => a.date.localeCompare(b.date))) {
@@ -260,8 +318,18 @@ const Excel = (() => {
       }
     }
     add('Storico', hist, ['Data', 'Programma', 'Scheda', 'Settimana', 'Esercizio', 'Prescrizione', 'Serie', 'Ripetizioni', 'Peso (kg)', 'Nota serie', 'Nota esercizio', 'Nota sessione', 'ID sessione']);
+    // file originali del coach (per poter riesportare dopo un ripristino): base64 in pezzi da 30.000 caratteri
+    const files = [];
+    for (const p of programs) {
+      if (!p.coach?.data) continue;
+      const b64 = toBase64(p.coach.data);
+      for (let i = 0, k = 1; i < b64.length; i += 30000, k++) {
+        files.push({ Programma: p.id, 'Nome file': p.coach.name, Parte: k, Posizioni: k === 1 ? JSON.stringify(p.coach.layout) : '', Dati: b64.slice(i, i + 30000) });
+      }
+    }
+    add('FileCoach', files, ['Programma', 'Nome file', 'Parte', 'Posizioni', 'Dati']);
     return XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
   }
 
-  return { read, assignDates, buildBackup, parsePrescr, parseLog, exId, clean };
+  return { read, assignDates, buildBackup, parsePrescr, parseLog, exId, clean, programNumber };
 })();

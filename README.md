@@ -50,7 +50,8 @@ I dati salvati non vengono toccati.
 ## Backup
 
 **Dati → Esporta in Excel** apre il foglio di condivisione: scegli "Salva su File".
-Il file ha i fogli `Esercizi`, `Schede`, `Storico` e si reimporta da **Dati → Scegli file Excel**
+Il file ha i fogli `Programmi`, `Esercizi`, `Schede`, `Storico` (e `FileCoach`, con i file originali del coach)
+e si reimporta da **Dati → Scegli file Excel**
 (il ripristino sostituisce tutti i dati). Fallo ogni tanto: se elimini l'app dalla schermata Home,
 iOS cancella anche i suoi dati.
 
@@ -69,8 +70,18 @@ formattazione, note, foglio ALIMENTAZIONE.
   prima di questa funzione, reimportalo una volta.
 - Se reimporti il file esportato, le settimane già registrate nell'app non vengono duplicate.
 
-## Nuovo programma dal coach
+## Più programmi (N°1, N°2, … N°15)
 
-Importa il nuovo Excel: sostituisce le schede (Giorno 1, 2, …) ma mantiene esercizi e storico,
-così i grafici continuano. Gli esercizi sono riconosciuti per nome: se il coach scrive il nome
-in modo diverso, risulteranno come esercizi nuovi.
+Puoi importare tutti i programmi del coach, anche quelli vecchi e in qualsiasi ordine: ognuno resta
+salvato con le sue schede e il suo file. Il numero viene letto dal nome del file ("PROGRAMMA N°15" → 15)
+e decide l'ordine, dal più vecchio al più recente.
+
+- **Programma in uso**: lo scegli in **Dati → Programmi → Usa questo** oppure dal menu in cima ad **Allena**.
+  Importando un programma più vecchio di quello in uso, l'app non cambia programma (puoi deciderlo con la spunta).
+- **Date**: per le ripetizioni già annotate serve il lunedì della settimana 1. Se hai già caricato altri programmi,
+  l'app lo stima dai vicini (es. N°14 = 4 settimane prima del N°15): controllalo, soprattutto se ci sono state pause.
+- **Progressi**: i grafici uniscono tutti i programmi in ordine di data, con una linea tratteggiata dove inizia ognuno;
+  il menu *Programma* mostra un programma solo. Lo **Storico** è diviso per programma.
+- Gli esercizi sono riconosciuti per nome: se il coach scrive un nome in modo diverso, risulta un esercizio nuovo.
+- **Elimina** toglie un programma (schede e file); poi chiede se eliminare anche le sue sessioni o tenerle nello storico.
+- Il backup contiene tutti i programmi, compresi i file originali del coach.
