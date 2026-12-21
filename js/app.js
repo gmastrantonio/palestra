@@ -6,7 +6,8 @@ const state = {
   workouts: [],
   sessions: [],
   draft: null,
-  coach: null,       // file Excel del coach (copia originale + posizioni delle celle)
+  coach: null,
+  drive: null,       // pannello Google Drive: { files, search, loading, error, busy }       // file Excel del coach (copia originale + posizioni delle celle)
   pending: null,     // import in attesa di conferma
   progressEx: null,  // esercizio selezionato nei progressi
   openSession: null, // sessione espansa nello storico
@@ -358,6 +359,7 @@ function renderData() {
       <p class="small muted">Carica il programma del coach (foglio ALLENAMENTO con i blocchi GIORNO 1, 2, …) oppure un backup esportato da questa app.
       Un nuovo programma sostituisce le schede ma mantiene esercizi e storico.</p>
       <label class="btn primary block">Scegli file Excel<input type="file" accept=".xlsx,.xls,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden data-act="file"></label>
+      ${state.drive ? driveHTML() : '<button class="btn block" data-act="drive-open">Apri da Google Drive</button>'}
       ${p ? previewHTML(p) : ''}
     </div>
 
@@ -378,6 +380,7 @@ function renderData() {
   $view.querySelector('[data-act=file]').onchange = onFile;
   $view.querySelector('[data-act=export]').onclick = exportBackup;
   $view.querySelector('[data-act=wipe]').onclick = wipeAll;
+  bindDrive();
   const ce = $view.querySelector('[data-act=coach-export]');
   if (ce) ce.onclick = exportCoach;
   if (p) {
@@ -439,7 +442,10 @@ function previewHTML(p) {
 
 async function onFile(ev) {
   const file = ev.target.files[0];
-  if (!file) return;
+  if (file) await loadFile(file);
+}
+
+async function loadFile(file) {
   try {
     const result = await Excel.read(file);
     state.pending = { result, fileName: file.name, withHistory: true, week1: mondayWeeksAgo(result.logWeeks || 2) };
@@ -528,10 +534,116 @@ async function showPersist() {
   el.textContent = ok ? 'Archivio persistente attivo.' : 'Suggerimento: aggiungi l\'app alla schermata Home per evitare che iOS cancelli i dati.';
 }
 
+// ---------- GOOGLE DRIVE ----------
+const README_DRIVE = 'https://github.com/gmastrantonio/palestra#import-da-google-drive';
+
+function driveHTML() {
+  const d = state.drive;
+  const head = `<div class="row"><b class="grow">Google Drive</b><button class="btn sm" data-act="drive-close">Chiudi</button></div>`;
+  if (!Drive.clientId()) {
+    return `<div class="card stack" style="background:var(--surface2)">${head}
+      <p class="small muted">Per collegare Google Drive serve l'<b>ID client</b> creato su Google Cloud
+        (<a href="${README_DRIVE}" target="_blank" rel="noopener">guida passo passo</a>). Incollalo qui: resta salvato su questo telefono.</p>
+      <input class="field" data-act="drive-cid" placeholder="123456-abc.apps.googleusercontent.com" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button class="btn primary block" data-act="drive-save">Salva ID client</button></div>`;
+  }
+  if (!Drive.token()) {
+    return `<div class="card stack" style="background:var(--surface2)">${head}
+      <p class="small muted">Accedi con il tuo account Google: l'app potrà solo <b>leggere</b> i file del Drive, e l'accesso dura un'ora.
+        Se Google mostra "App non verificata", tocca <i>Avanzate</i> → <i>Vai a Palestra</i>.</p>
+      ${d.error ? `<p class="small" style="color:var(--danger)">${esc(d.error)}</p>` : ''}
+      <button class="btn primary block" data-act="drive-login">Accedi a Google</button>
+      <button class="btn sm" data-act="drive-reset">Cambia ID client</button></div>`;
+  }
+  return `<div class="card stack" style="background:var(--surface2)">${head}
+    <input class="field" type="search" data-act="drive-search" placeholder="Cerca per nome (es. PROGRAMMA)" value="${esc(d.search || '')}" enterkeyhint="search">
+    <div data-drive-list>${driveListHTML()}</div>
+    <div class="row"><span class="muted small grow">Excel e Fogli Google, dal più recente</span><button class="btn sm" data-act="drive-logout">Esci</button></div></div>`;
+}
+
+function driveListHTML() {
+  const d = state.drive;
+  if (d.error) return `<p class="small" style="color:var(--danger)">${esc(d.error)}</p><button class="btn sm" data-act="drive-retry">Riprova</button>`;
+  if (d.loading && !d.files) return '<p class="muted small">Caricamento…</p>';
+  if (!d.files?.length) return `<p class="muted small">Nessun file Excel${d.search ? ' con questo nome' : ''}.</p>`;
+  return `<div class="big-list">${d.files.map((f) => `<button class="big-choice" data-drive-file="${esc(f.id)}" ${d.busy ? 'disabled' : ''}>
+      <div><div class="name" style="font-size:16px">${esc(f.name)}</div>
+      <div class="muted small">${f.mimeType === Drive.SHEET_MIME ? 'Foglio Google · ' : ''}modificato ${new Date(f.modifiedTime).toLocaleDateString('it-IT')}</div></div>
+      <span class="chev">${d.busy === f.id ? '…' : '›'}</span></button>`).join('')}</div>`;
+}
+
+async function driveRefresh() {
+  const d = state.drive;
+  if (!d || !Drive.token()) return;
+  d.loading = true; d.error = '';
+  const search = d.search || '';
+  try {
+    const files = await Drive.list(search);
+    if (state.drive !== d || (d.search || '') !== search) return; // nel frattempo è cambiata la ricerca
+    d.files = files;
+  } catch (e) {
+    if (e.auth) { d.error = 'Accesso scaduto: accedi di nuovo.'; d.files = null; }
+    else d.error = e.message;
+  }
+  d.loading = false;
+  if (state.tab !== 'data' || state.drive !== d) return;
+  if (!Drive.token()) return renderData();
+  const box = $view.querySelector('[data-drive-list]');
+  if (box) box.innerHTML = driveListHTML(); else renderData();
+}
+
+async function driveOpenFile(id) {
+  const d = state.drive;
+  const f = d.files.find((x) => x.id === id);
+  d.busy = id; $view.querySelector('[data-drive-list]').innerHTML = driveListHTML();
+  try {
+    const file = await Drive.download(f);
+    state.drive = null;
+    await loadFile(file); // mostra l'anteprima dell'import, come per i file del telefono
+  } catch (e) {
+    d.busy = null;
+    if (e.auth) { d.error = 'Accesso scaduto: accedi di nuovo.'; return renderData(); }
+    alert('Non riesco a scaricare il file: ' + e.message);
+    $view.querySelector('[data-drive-list]').innerHTML = driveListHTML();
+  }
+}
+
+function bindDrive() {
+  const on = (act, fn) => { const el = $view.querySelector(`[data-act=${act}]`); if (el) el.onclick = fn; };
+  on('drive-open', () => { state.drive = {}; renderData(); driveRefresh(); });
+  on('drive-close', () => { state.drive = null; renderData(); });
+  on('drive-save', () => {
+    const v = $view.querySelector('[data-act=drive-cid]').value.trim();
+    if (!/\.apps\.googleusercontent\.com$/.test(v)) return alert("L'ID client finisce con .apps.googleusercontent.com");
+    Drive.setClientId(v); renderData();
+  });
+  on('drive-reset', () => { if (confirm("Cancellare l'ID client salvato?")) { Drive.setClientId(''); Drive.signOut(); renderData(); } });
+  on('drive-login', () => {
+    if (!navigator.onLine) return alert('Serve la connessione a internet.');
+    Drive.signIn();
+  });
+  on('drive-logout', () => { Drive.signOut(); state.drive = {}; renderData(); });
+  on('drive-retry', () => { state.drive.error = ''; renderData(); driveRefresh(); });
+  const search = $view.querySelector('[data-act=drive-search]');
+  if (search) {
+    search.oninput = () => {
+      state.drive.search = search.value;
+      clearTimeout(bindDrive._t); bindDrive._t = setTimeout(driveRefresh, 350);
+    };
+  }
+  const list = $view.querySelector('[data-drive-list]');
+  if (list) list.onclick = (ev) => { const b = ev.target.closest('[data-drive-file]'); if (b && !state.drive.busy) driveOpenFile(b.dataset.driveFile); };
+}
+
 // ---------- avvio ----------
 (async function init() {
   await DB.open();
   await loadAll();
-  render();
+  const back = Drive.handleRedirect(); // ritorno dall'accesso a Google
+  if (back) {
+    state.drive = back.error ? { error: back.error } : {};
+    go('data');
+    if (back.ok) driveRefresh();
+  } else render();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.error);
 })();

@@ -13,6 +13,8 @@ sw.js                   service worker: cache per l'uso offline
 js/db.js                archivio locale (IndexedDB)
 js/excel.js             import/export Excel (programma del coach + backup)
 js/coach.js             export delle ripetizioni nello stesso Excel del coach
+js/drive.js             import da Google Drive (accesso Google + elenco file)
+js/config.js            configurazione pubblica (ID client Google, facoltativo)
 js/chart.js             grafici su canvas
 js/app.js               interfaccia
 vendor/xlsx.full.min.js SheetJS 0.20.3
@@ -53,6 +55,37 @@ I dati salvati non vengono toccati.
 Il file ha i fogli `Esercizi`, `Schede`, `Storico` e si reimporta da **Dati → Scegli file Excel**
 (il ripristino sostituisce tutti i dati). Fallo ogni tanto: se elimini l'app dalla schermata Home,
 iOS cancella anche i suoi dati.
+
+## Import da Google Drive
+
+**Dati → Apri da Google Drive** mostra i file Excel e Fogli Google del tuo Drive, dal più recente,
+con una ricerca per nome; toccandone uno parte il normale import. Funziona solo online.
+L'app può solo **leggere** il Drive, l'accesso dura un'ora e il token resta sul telefono.
+
+Serve una volta sola un **ID client** di Google, gratuito.
+
+1. Vai su https://console.cloud.google.com e accedi con il tuo account Google (accetta i termini se richiesto).
+2. In alto, accanto al logo, apri il selettore dei progetti → **Nuovo progetto** → nome `Palestra` → **Crea**.
+   Controlla che in alto sia selezionato il progetto Palestra.
+3. Menu ☰ → **API e servizi → Libreria** → cerca **Google Drive API** → **Abilita**.
+4. Menu ☰ → **API e servizi → Schermata consenso OAuth** (può chiamarsi *Google Auth Platform*) → **Inizia**:
+   - Nome app `Palestra`, email di assistenza: la tua → **Avanti**
+   - Pubblico: **Esterno** → **Avanti**
+   - Dati di contatto: la tua email → **Avanti** → accetta le norme → **Crea**
+5. Nella stessa sezione, **Pubblico** (Audience) → **Utenti di test** → **Add users** → la tua email Gmail → **Salva**.
+   Lascia lo stato di pubblicazione su **Test**.
+6. **Client** → **Crea client**:
+   - Tipo di applicazione: **Applicazione web**, nome `Palestra PWA`
+   - **Origini JavaScript autorizzate** → Aggiungi URI: `https://gmastrantonio.github.io`
+   - **URI di reindirizzamento autorizzati** → Aggiungi URI: `https://gmastrantonio.github.io/palestra/` (con la barra finale)
+   - **Crea**, poi copia l'**ID client** (finisce con `.apps.googleusercontent.com`).
+     Non è un segreto: non serve il "client secret".
+7. Sull'iPhone: **Dati → Apri da Google Drive** → incolla l'ID client → **Salva ID client** → **Accedi a Google**.
+   Google mostra "Google non ha verificato questa app": è normale per un'app personale,
+   tocca **Continua** (o *Avanzate → Vai a Palestra*), poi consenti la lettura del Drive.
+
+In alternativa l'ID client si può scrivere in `js/config.js`, così vale su ogni dispositivo.
+Le modifiche su Google Cloud possono impiegare qualche minuto ad attivarsi.
 
 ## Riscrivere le ripetizioni nell'Excel del coach
 
