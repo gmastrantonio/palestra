@@ -81,6 +81,15 @@ Durante l'allenamento ci sono due cronometri:
 
 Si basano sull'orario: restano giusti anche con lo schermo bloccato o chiudendo l'app.
 
+## Dischi per il bilanciere
+
+Negli esercizi con il bilanciere c'è il pulsante **ⓘ Dischi**: apre un riquadro con i dischi da caricare per lato per il peso di ogni serie, e un campo per calcolare un altro peso.
+Il calcolo considera il bilanciere da 20 kg, dischi da 2,5 · 5 · 10 · 20 kg e solo due da 25 kg (uno per lato), e usa il minor numero di dischi.
+Se il peso non si può fare esatto, indica i due pesi più vicini.
+
+Gli esercizi con il bilanciere sono riconosciuti dal nome (panca, squat, stacco, military, rematore, “bilanciere”…; non quelli con manubri, cavi o macchine).
+Per cambiarlo su un esercizio: **Note ed esecuzione** → *Esercizio con bilanciere da 20 kg*. La scelta resta salvata ed entra nel backup (colonna *Bilanciere* del foglio Esercizi).
+
 ## Settimane fatte e da fare
 
 Nell'elenco dei giorni, i pallini mostrano le settimane del programma in uso: verdi quelle fatte, vuoti quelle da fare (es. 2/4 fatte).

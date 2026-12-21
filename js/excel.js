@@ -171,6 +171,7 @@ const Excel = (() => {
     const info = Object.fromEntries(XLSX.utils.sheet_to_json(wb.Sheets.Info || {}, { header: 1 }).map((r) => [r[0], r[1]]));
     const exercises = sheet('Esercizi').map((r) => ({
       id: exId(r.Esercizio), name: clean(r.Esercizio), target: clean(r.Target), execution: String(r.Esecuzione || '').trim(),
+      ...(/^s/i.test(clean(r.Bilanciere)) ? { barbell: true } : /^n/i.test(clean(r.Bilanciere)) ? { barbell: false } : {}),
     })).filter((e) => e.name);
 
     // Programmi (backup recenti); i backup della prima versione hanno un solo programma, in Info
@@ -300,7 +301,8 @@ const Excel = (() => {
 
     const nWeeks = Math.max(4, ...workouts.flatMap((w) => w.items.map((i) => i.weeks.length)));
     const weekCols = Array.from({ length: nWeeks }, (_, k) => 'Settimana ' + (k + 1));
-    add('Esercizi', exercises.map((e) => ({ Esercizio: e.name, Target: e.target, Esecuzione: e.execution })), ['Esercizio', 'Target', 'Esecuzione']);
+    add('Esercizi', exercises.map((e) => ({ Esercizio: e.name, Target: e.target, Esecuzione: e.execution,
+      Bilanciere: e.barbell == null ? '' : e.barbell ? 'sì' : 'no' })), ['Esercizio', 'Target', 'Esecuzione', 'Bilanciere']);
     add('Schede', workouts.flatMap((w) => w.items.map((it, i) => {
       const row = { Programma: w.program, 'ID scheda': w.id, Scheda: w.name, Ordine: i + 1, Esercizio: it.name };
       weekCols.forEach((c, k) => (row[c] = it.weeks[k] || ''));

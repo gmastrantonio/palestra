@@ -270,6 +270,59 @@ setInterval(() => {
   if (rest && d.rest) rest.textContent = fmtClock(timerMs(d.rest));
 }, 500);
 
+// ---------- dischi per il bilanciere ----------
+const isBarbell = (exId, name) => state.exercises.get(exId)?.barbell ?? Plates.guess(name);
+
+async function setBarbell(e, on) {
+  const ex = { ...(state.exercises.get(e.exId) || { id: e.exId, name: e.name }), barbell: on };
+  state.exercises.set(e.exId, ex);
+  await DB.put('exercises', ex);
+  const card = $view.querySelector(`[data-card="${state.draft.entries.indexOf(e)}"] .ex-head`);
+  const btn = card.querySelector('[data-act=plates]');
+  if (on && !btn) card.querySelector('.ex-name').insertAdjacentHTML('afterend', `<button class="btn sm info-btn" data-act="plates" data-e="${state.draft.entries.indexOf(e)}" aria-label="Dischi da caricare">ⓘ Dischi</button>`);
+  if (!on && btn) btn.remove();
+}
+
+function barHTML(list) {
+  return `<div class="bar"><span class="bar-end"></span>${list.map((p) =>
+    `<span class="plate p${String(p).replace('.', '_')}">${fmtKg(p)}</span>`).join('')}<span class="bar-sleeve"></span></div>`;
+}
+function platesHTML(total) {
+  if (total == null) return '<p class="muted small">Scrivi un peso.</p>';
+  const r = Plates.perSide(total);
+  if (!r) return `<p class="muted small">${fmtKg(total)} kg è meno del bilanciere (${Plates.BAR} kg).</p>`;
+  const txt = (r.list.length ? `Per lato: <b>${r.list.map(fmtKg).join(' + ')}</b>` : '<b>Solo bilanciere</b>') + (r.rest ? ` <span class="muted">(${fmtKg(r.loaded)} kg)</span>` : '');
+  return `${r.list.length ? barHTML(r.list) : ''}<p>${txt}</p>
+    ${r.rest ? `<p class="warn small">${fmtKg(total)} kg non si fa esatto con questi dischi: puoi fare <b>${fmtKg(r.loaded)}</b> o <b>${fmtKg(r.loaded + 5)} kg</b>.</p>` : ''}`;
+}
+
+function openPlates(e) {
+  // serie consecutive con lo stesso peso in un solo gruppo
+  const groups = [];
+  e.sets.forEach((st, i) => {
+    const w = toNum(st.weight);
+    if (w == null) return;
+    const g = groups[groups.length - 1];
+    if (g && g.w === w && g.to === i - 1) g.to = i; else groups.push({ w, from: i, to: i });
+  });
+  const sheet = document.getElementById('sheet');
+  sheet.innerHTML = `<div class="sheet-card" role="dialog" aria-modal="true" aria-label="Dischi da caricare">
+    <div class="row"><div class="grow"><h3>Dischi da caricare</h3><div class="muted small">${esc(e.name)} · bilanciere ${Plates.BAR} kg</div></div>
+      <button class="btn sm" data-close aria-label="Chiudi">✕</button></div>
+    ${groups.map((g) => `<div class="pl-group"><div class="pl-title"><b>${fmtKg(g.w)} kg</b>
+      <span class="muted small">serie ${g.from === g.to ? g.from + 1 : `${g.from + 1}–${g.to + 1}`}</span></div>${platesHTML(g.w)}</div>`).join('')
+      || '<p class="muted small">Nessun peso scritto nelle serie.</p>'}
+    <label class="lbl">Calcola un altro peso (kg)</label>
+    <input class="field" inputmode="decimal" data-pl-in value="${groups[0] ? String(groups[0].w).replace('.', ',') : ''}" placeholder="es. 60">
+    <div data-pl-out>${platesHTML(groups[0]?.w ?? null)}</div>
+    <p class="muted small">Dischi: 2,5 · 5 · 10 · 20 kg e un solo 25 kg per lato.</p>
+  </div>`;
+  sheet.hidden = false;
+  const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
+  sheet.onclick = (ev) => { if (ev.target === sheet || ev.target.closest('[data-close]')) close(); };
+  sheet.querySelector('[data-pl-in]').oninput = (ev) => { sheet.querySelector('[data-pl-out]').innerHTML = platesHTML(toNum(ev.target.value)); };
+}
+
 let saveTimer;
 function saveDraftSoon() {
   clearTimeout(saveTimer);
@@ -296,7 +349,9 @@ function renderSession() {
       const last = lastEntry(e.exId, d.id);
       const info = ex.get(e.exId) || {};
       return `<div class="card" data-card="${ei}">
-        <div class="ex-head"><div class="ex-name">${esc(e.name)}</div>${e.prescr ? `<span class="pill acc">${esc(e.prescr)}</span>` : ''}</div>
+        <div class="ex-head"><div class="ex-name">${esc(e.name)}</div>
+          ${isBarbell(e.exId, e.name) ? `<button class="btn sm info-btn" data-act="plates" data-e="${ei}" aria-label="Dischi da caricare">ⓘ Dischi</button>` : ''}
+          ${e.prescr ? `<span class="pill acc">${esc(e.prescr)}</span>` : ''}</div>
         ${info.target ? `<div class="muted small">${esc(info.target)}</div>` : ''}
         <div class="last">${last ? `Ultima volta (${fmtDate(last.session.date)}): <b>${esc(setsText(last.entry.sets))}</b>` : 'Prima volta per questo esercizio'}</div>
         ${e.technique || e.notes ? `<div class="small">${e.technique ? `<span class="pill">${esc(e.technique)}</span> ` : ''}${e.notes ? `<span class="muted">${esc(e.notes)}</span>` : ''}</div>` : ''}
@@ -308,6 +363,7 @@ function renderSession() {
         </div>
         <details><summary>Note ed esecuzione</summary>
           <textarea class="field" data-act="note" data-e="${ei}" placeholder="Note su questo esercizio">${esc(e.note)}</textarea>
+          <label class="check"><input type="checkbox" data-act="barbell" data-e="${ei}" ${isBarbell(e.exId, e.name) ? 'checked' : ''}> Esercizio con bilanciere da 20 kg (mostra i dischi)</label>
           ${info.execution ? `<p class="info">${esc(info.execution)}</p>` : ''}
           ${e.refText ? `<p class="muted small">Riferimento coach: ${esc(e.refText)}</p>` : ''}
         </details>
@@ -327,12 +383,15 @@ function renderSession() {
       saveDraftSoon();
     } else if (t.dataset.act === 'note') {
       d.entries[+t.dataset.e].note = t.value; saveDraftSoon();
+    } else if (t.dataset.act === 'barbell') {
+      setBarbell(d.entries[+t.dataset.e], t.checked);
     }
   };
   $view.onclick = async (ev) => {
     const b = ev.target.closest('button[data-act]');
     if (!b) return;
     const act = b.dataset.act;
+    if (act === 'plates') { openPlates(d.entries[+b.dataset.e]); return; }
     if (act === 'done') {
       const row = b.closest('.set-row');
       const s = d.entries[+row.dataset.e].sets[+row.dataset.s];
