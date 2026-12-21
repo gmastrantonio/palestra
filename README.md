@@ -12,9 +12,11 @@ manifest.webmanifest    nome, icone, modalità app a schermo intero
 sw.js                   service worker: cache per l'uso offline
 js/db.js                archivio locale (IndexedDB)
 js/excel.js             import/export Excel (programma del coach + backup)
+js/coach.js             export delle ripetizioni nello stesso Excel del coach
 js/chart.js             grafici su canvas
 js/app.js               interfaccia
 vendor/xlsx.full.min.js SheetJS 0.20.3
+vendor/fflate.min.js    fflate 0.8.2 (zip), per modificare l'Excel del coach senza perdere la formattazione
 icons/                  icone PNG (iOS usa apple-touch-icon.png)
 ```
 
@@ -51,6 +53,21 @@ I dati salvati non vengono toccati.
 Il file ha i fogli `Esercizi`, `Schede`, `Storico` e si reimporta da **Dati → Scegli file Excel**
 (il ripristino sostituisce tutti i dati). Fallo ogni tanto: se elimini l'app dalla schermata Home,
 iOS cancella anche i suoi dati.
+
+## Riscrivere le ripetizioni nell'Excel del coach
+
+**Dati → Esporta nell'Excel del coach** restituisce lo stesso file importato, con le ripetizioni
+registrate nell'app scritte nella colonna della settimana: settimana 1 in K, 2 in L, 3 in M, 4 in N
+(una colonna a destra della Settimana 4 per ogni settimana). Il resto del file non cambia:
+formattazione, note, foglio ALIMENTAZIONE.
+
+- Il testo segue lo stile del coach: `10-10-8`, oppure `26kg 5 22kg 5-4` se il peso cambia
+  rispetto a quello indicato in scheda.
+- Vengono scritte solo le sessioni registrate nell'app (non quelle importate dall'Excel).
+  Se una scheda ha due sessioni nella stessa settimana, vale la più recente.
+- L'app conserva una copia del file al momento dell'import: se il programma era stato importato
+  prima di questa funzione, reimportalo una volta.
+- Se reimporti il file esportato, le settimane già registrate nell'app non vengono duplicate.
 
 ## Nuovo programma dal coach
 

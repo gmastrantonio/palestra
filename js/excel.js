@@ -51,8 +51,12 @@ const Excel = (() => {
   }
 
   function parseCoach(wb, fileName) {
-    const ws = wb.Sheets[wb.SheetNames.find((n) => /ALLENAMENTO/i.test(n)) || wb.SheetNames[0]];
+    const sheetName = wb.SheetNames.find((n) => /ALLENAMENTO/i.test(n)) || wb.SheetNames[0];
+    const ws = wb.Sheets[sheetName];
     const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+    // posizione delle celle nel foglio originale, per riscriverci le ripetizioni (export nel file del coach)
+    const origin = XLSX.utils.decode_range(ws['!ref'] || 'A1');
+    const layout = { sheet: sheetName, workouts: {} };
     const program = programNameFrom(fileName);
     const exercises = new Map();
     const workouts = [];
@@ -74,14 +78,18 @@ const Excel = (() => {
 
       // righe esercizio: contigue sotto l'intestazione finché la colonna ESERCIZIO è piena
       const exRows = [];
-      for (let i = r + 1; i < rows.length && clean(rows[i][cEx]); i++) exRows.push(rows[i]);
+      const exRowIdx = [];
+      for (let i = r + 1; i < rows.length && clean(rows[i][cEx]); i++) { exRows.push(rows[i]); exRowIdx.push(origin.s.r + i); }
 
       // colonne dopo l'ultima settimana con numeri = ripetizioni effettivamente fatte
       const width = Math.max(...exRows.map((x) => x.length), 0);
-      const logCols = [];
+      // la posizione conta: colonna lastWeek+1 = settimana 1, +2 = settimana 2, ... anche se una è vuota
+      let lastLog = lastWeek;
       for (let c = lastWeek + 1; c < width; c++) {
-        if (exRows.some((x) => /\d/.test(clean(x[c])))) logCols.push(c);
+        if (exRows.some((x) => /\d/.test(clean(x[c])))) lastLog = c;
       }
+      const logCols = [];
+      for (let c = lastWeek + 1; c <= lastLog; c++) logCols.push(c);
       maxLogs = Math.max(maxLogs, logCols.length);
       const dayNote = hdr.slice(lastWeek + 1).map((_, k) => clean(rows[r][lastWeek + 1 + k])).filter(Boolean).join(' · ');
 
@@ -122,12 +130,17 @@ const Excel = (() => {
           }
         });
       }
+      layout.workouts[workout.id] = {
+        logCol0: origin.s.c + lastWeek + 1, // colonna della settimana 1 (K nel programma tipico)
+        weeks: weekCols.length,
+        rows: workout.items.map((it, k) => ({ exId: it.exId, row: exRowIdx[k] })),
+      };
       workouts.push(workout);
       sessions.push(...daySessions.filter((s) => s.entries.length));
     }
 
     if (!workouts.length) throw new Error('Nessun blocco "GIORNO N" trovato nel file.');
-    return { kind: 'coach', program, exercises: [...exercises.values()], workouts, sessions, logWeeks: maxLogs };
+    return { kind: 'coach', program, exercises: [...exercises.values()], workouts, sessions, logWeeks: maxLogs, layout };
   }
 
   // Date per lo storico importato: settimana k parte da week1Start + 7k giorni, giorno N = +N-1.
@@ -209,7 +222,9 @@ const Excel = (() => {
     const buf = await file.arrayBuffer();
     const wb = XLSX.read(buf, { type: 'array', cellDates: false });
     if (wb.SheetNames.includes('Storico') && wb.SheetNames.includes('Schede')) return parseBackup(wb);
-    return parseCoach(wb, file.name || 'Programma');
+    const r = parseCoach(wb, file.name || 'Programma');
+    r.original = new Uint8Array(buf); // copia del file, per l'export nello stesso Excel
+    return r;
   }
 
   function buildBackup({ program, exercises, workouts, sessions }) {

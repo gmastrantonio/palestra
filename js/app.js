@@ -6,6 +6,7 @@ const state = {
   workouts: [],
   sessions: [],
   draft: null,
+  coach: null,       // file Excel del coach (copia originale + posizioni delle celle)
   pending: null,     // import in attesa di conferma
   progressEx: null,  // esercizio selezionato nei progressi
   openSession: null, // sessione espansa nello storico
@@ -33,6 +34,7 @@ async function loadAll() {
   state.sessions = se.sort(byDateDesc);
   state.program = (await DB.getMeta('program')) || '';
   state.draft = (await DB.getMeta('draft')) || null;
+  state.coach = (await DB.getMeta('coachFile')) || null;
   document.getElementById('programName').textContent = state.program;
 }
 
@@ -366,6 +368,9 @@ function renderData() {
       <div class="muted small" id="persist"></div>
     </div>
 
+    <h2>Excel del coach</h2>
+    <div class="card stack">${coachHTML()}</div>
+
     <h2>Zona pericolosa</h2>
     <div class="card"><button class="btn danger block" data-act="wipe">Cancella tutti i dati</button></div>
     <p class="muted small" style="text-align:center;margin-top:18px">Palestra PWA · dati salvati in locale (IndexedDB)</p>`;
@@ -373,6 +378,8 @@ function renderData() {
   $view.querySelector('[data-act=file]').onchange = onFile;
   $view.querySelector('[data-act=export]').onclick = exportBackup;
   $view.querySelector('[data-act=wipe]').onclick = wipeAll;
+  const ce = $view.querySelector('[data-act=coach-export]');
+  if (ce) ce.onclick = exportCoach;
   if (p) {
     $view.querySelector('[data-act=confirm]').onclick = applyImport;
     $view.querySelector('[data-act=discard]').onclick = () => { state.pending = null; renderData(); };
@@ -382,6 +389,31 @@ function renderData() {
     if (h) h.onchange = (e) => (p.withHistory = e.target.checked);
   }
   showPersist();
+}
+
+function coachHTML() {
+  const c = state.coach;
+  if (!c) {
+    return `<p class="small muted">Importa il programma del coach (Importa da Excel, qui sopra) per poter riscrivere
+      le ripetizioni nello stesso file, nelle colonne dopo la Settimana 4.</p>`;
+  }
+  const cells = Coach.plan(c, state.workouts, state.sessions);
+  const weeks = [...new Set(cells.map((x) => x.week))].sort((a, b) => a - b);
+  const cols = [...new Set(cells.map((x) => Coach.colName(x.c)))].sort();
+  return `<p class="small muted">Scrive le ripetizioni registrate nell'app dentro <b>${esc(c.name)}</b>, nella colonna della settimana
+    (settimana 1 = colonna ${Coach.colName(Object.values(c.layout.workouts)[0]?.logCol0 ?? 10)}, poi una colonna a destra per ogni settimana).
+    Il resto del file resta com'è.</p>
+    <div class="small">${cells.length
+      ? `${cells.length} celle da scrivere · settimana ${weeks.join(', ')} · colonne ${cols.join(', ')}`
+      : '<span class="muted">Ancora nessun allenamento registrato nell\'app per questo programma.</span>'}</div>
+    <button class="btn block" data-act="coach-export" ${cells.length ? '' : 'disabled'}>Esporta nell'Excel del coach</button>`;
+}
+
+// Le settimane già registrate nell'app (e magari riesportate nel file del coach) non vanno duplicate.
+function newImported(sessions) {
+  const key = (s) => `${s.program}|${s.workoutId}|${s.week}`;
+  const recorded = new Set(state.sessions.filter((s) => !s.imported).map(key));
+  return sessions.filter((s) => !recorded.has(key(s)));
 }
 
 function previewHTML(p) {
@@ -395,9 +427,10 @@ function previewHTML(p) {
   return `<div class="card stack" style="background:var(--surface2)">
     <div><b>${esc(r.program)}</b><div class="small muted">${p.fileName}</div></div>
     <div class="small">${r.workouts.map((w) => `${esc(w.name)}: ${w.items.length} esercizi`).join('<br>')}</div>
-    ${r.sessions.length ? `
+    ${newImported(r.sessions).length ? `
       <label class="row small"><input type="checkbox" data-act="hist" ${p.withHistory ? 'checked' : ''} style="width:22px;height:22px">
-        Importa anche le ripetizioni già annotate (${r.sessions.length} sessioni, ${r.logWeeks} settimane)</label>
+        Importa anche le ripetizioni già annotate (${newImported(r.sessions).length} sessioni${r.sessions.length > newImported(r.sessions).length
+          ? `; ${r.sessions.length - newImported(r.sessions).length} già registrate nell'app, saltate` : ''})</label>
       <div><label class="lbl">Lunedì della settimana 1 (serve a datare lo storico)</label>
       <input type="date" class="field" data-act="w1" value="${p.week1}"></div>` : ''}
     <div class="row"><button class="btn" data-act="discard">Annulla</button><button class="btn primary grow" data-act="confirm">Importa</button></div>
@@ -428,9 +461,10 @@ async function applyImport() {
       r.workouts.forEach((w) => t.objectStore('workouts').put(w));
       r.sessions.forEach((s) => t.objectStore('sessions').put(s));
       t.objectStore('meta').put({ key: 'program', value: r.program });
+      if (state.coach && state.coach.program === r.program) t.objectStore('meta').put({ key: 'coachFile', value: state.coach });
     });
   } else {
-    const sessions = withHistory ? Excel.assignDates(structuredClone(r.sessions), week1) : [];
+    const sessions = withHistory ? Excel.assignDates(structuredClone(newImported(r.sessions)), week1) : [];
     await DB.run(['exercises', 'workouts', 'sessions', 'meta'], (t) => {
       const exStore = t.objectStore('exercises');
       r.exercises.forEach((e) => {
@@ -441,6 +475,7 @@ async function applyImport() {
       r.workouts.forEach((w) => t.objectStore('workouts').put(w));
       sessions.forEach((s) => t.objectStore('sessions').put(s));
       t.objectStore('meta').put({ key: 'program', value: r.program });
+      t.objectStore('meta').put({ key: 'coachFile', value: { name: state.pending.fileName, program: r.program, data: r.original, layout: r.layout, importedAt: Date.now() } });
     });
   }
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
@@ -454,7 +489,20 @@ async function exportBackup() {
   const buf = Excel.buildBackup({
     program: state.program, exercises: [...state.exercises.values()], workouts: state.workouts, sessions: state.sessions,
   });
-  const name = `palestra-backup-${todayISO()}.xlsx`;
+  await shareFile(buf, `palestra-backup-${todayISO()}.xlsx`);
+}
+
+async function exportCoach() {
+  const c = state.coach;
+  const cells = Coach.plan(c, state.workouts, state.sessions);
+  let buf;
+  try { buf = Coach.build(c, cells); } catch (e) {
+    console.error(e); alert('Non riesco a scrivere nel file del coach: ' + e.message); return;
+  }
+  await shareFile(buf, c.name);
+}
+
+async function shareFile(buf, name) {
   const file = new File([buf], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   // Su iPhone il foglio di condivisione permette "Salva su File"
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
