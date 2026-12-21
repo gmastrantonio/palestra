@@ -70,6 +70,14 @@ formattazione, note, foglio ALIMENTAZIONE.
   prima di questa funzione, reimportalo una volta.
 - Se reimporti il file esportato, le settimane già registrate nell'app non vengono duplicate.
 
+## Cronometro e durata
+
+Durante l'allenamento, nella barra in basso c'è un cronometro: **Avvia**, **Pausa**/**Riprendi** e **Azzera**
+(chiede conferma se è passato più di un minuto). Si basa sull'orario, quindi resta giusto anche con lo schermo
+bloccato o chiudendo l'app. Con **Termina e salva** la durata finisce nello **Storico** (⏱ 52 min).
+Se il cronometro non è stato usato, la durata è stimata dal tempo trascorso dall'inizio (solo sotto le 4 ore).
+La durata è anche nel backup (colonna *Durata (min)* del foglio Storico).
+
 ## Più programmi (N°1, N°2, … N°15)
 
 Puoi importare tutti i programmi del coach, anche quelli vecchi e in qualsiasi ordine: ognuno resta

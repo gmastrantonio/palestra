@@ -229,6 +229,7 @@ const Excel = (() => {
         smap.set(id, {
           id, date: toISODate(r.Data), program: clean(r.Programma), workoutId: '', workoutName: clean(r.Scheda),
           week: +r.Settimana || null, note: clean(r['Nota sessione']), imported: /imp_/.test(id), entries: [],
+          ...(r['Durata (min)'] !== '' && r['Durata (min)'] != null ? { durationSec: Math.round(num(r['Durata (min)']) * 60), durationMin: Math.round(num(r['Durata (min)'])) } : {}),
         });
       }
       const s = smap.get(id);
@@ -313,11 +314,12 @@ const Excel = (() => {
           Data: s.date, Programma: s.program || '', Scheda: s.workoutName, Settimana: s.week || '',
           Esercizio: e.name, Prescrizione: e.prescr || '', Serie: i + 1, Ripetizioni: st.reps,
           'Peso (kg)': st.weight ?? '', 'Nota serie': st.note || '', 'Nota esercizio': e.note || '',
-          'Nota sessione': s.note || '', 'ID sessione': s.id,
+          'Nota sessione': s.note || '', 'Durata (min)': s.durationSec != null ? Math.round(s.durationSec / 6) / 10 : s.durationMin ?? '',
+          'ID sessione': s.id,
         }));
       }
     }
-    add('Storico', hist, ['Data', 'Programma', 'Scheda', 'Settimana', 'Esercizio', 'Prescrizione', 'Serie', 'Ripetizioni', 'Peso (kg)', 'Nota serie', 'Nota esercizio', 'Nota sessione', 'ID sessione']);
+    add('Storico', hist, ['Data', 'Programma', 'Scheda', 'Settimana', 'Esercizio', 'Prescrizione', 'Serie', 'Ripetizioni', 'Peso (kg)', 'Nota serie', 'Nota esercizio', 'Nota sessione', 'Durata (min)', 'ID sessione']);
     // file originali del coach (per poter riesportare dopo un ripristino): base64 in pezzi da 30.000 caratteri
     const files = [];
     for (const p of programs) {
