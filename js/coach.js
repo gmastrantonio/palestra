@@ -13,7 +13,7 @@ const Coach = (() => {
 
   // Serie -> testo nello stile del coach: "10-10-8" oppure "26kg 5 22kg 5-4" se il peso cambia.
   function formatSets(sets, base) {
-    const rep = (s) => `${s.reps}${s.note ? `(${String(s.note).replace('+', '')})` : ''}`;
+    const rep = (s) => `${s.reps}${s.b ? `(${s.b.reps})` : ''}`;
     const w = (s) => s.weight ?? base;
     if (sets.every((s) => w(s) === base || w(s) == null)) return sets.map(rep).join('-');
     const groups = [];
@@ -24,13 +24,20 @@ const Coach = (() => {
     return groups.map((g) => (g.w != null ? `${kg(g.w)}kg ` : '') + g.reps.join('-')).join(' ');
   }
 
-  // Celle da scrivere: le sessioni registrate nell'app (non quelle importate dall'Excel),
+  // Celle da scrivere: le sessioni registrate nell'app e quelle importate ma poi corrette (s.src),
   // del programma del file; per scheda+settimana vale la più recente.
+  // parole annotate nell'Excel ("Sdraiato 12-10-6"): restano, se non contengono numeri che sembrerebbero serie
+  function cellText(s, e, base) {
+    if (e.raw) return e.raw;
+    const words = s.src && e.note && !/\d/.test(e.note) ? e.note.replace(/\s+/g, ' ') + ' ' : '';
+    return words + formatSets(e.sets, base);
+  }
+
   function plan(coach, workouts, sessions) {
-    const cells = new Map();
+    const cells = new Map(), kept = new Set();
     const latestFirst = [...sessions].sort((a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id)));
     for (const s of latestFirst) {
-      if (s.imported || s.program !== coach.program || !s.week) continue;
+      if ((s.imported && !s.src) || s.program !== coach.program || !s.week) continue;
       const lay = coach.layout.workouts[s.workoutId];
       const wo = workouts.find((w) => w.id === s.workoutId);
       if (!lay || s.week > lay.weeks) continue;
@@ -40,9 +47,22 @@ const Coach = (() => {
         if (!pos || !e.sets.length) continue;
         const key = colName(c) + (pos.row + 1);
         if (cells.has(key)) continue;
+        // importata, corretta altrove: questa cella è già giusta nel file
+        if (e.raw && s.src?.week === s.week) { kept.add(key); continue; }
         const item = wo?.items.find((i) => i.exId === e.exId);
         const base = Excel.parsePrescr(e.prescr || '').weight ?? item?.refWeight ?? null;
-        cells.set(key, { r: pos.row + 1, c, styleCol: lay.logCol0, text: formatSets(e.sets, base), week: s.week });
+        cells.set(key, { r: pos.row + 1, c, styleCol: lay.logCol0, text: cellText(s, e, base), week: s.week });
+      }
+    }
+    // sessioni importate spostate di settimana o con esercizi tolti: si svuota la cella di partenza
+    for (const s of latestFirst) {
+      const lay = coach.layout.workouts[s.workoutId];
+      if (!s.src || s.program !== coach.program || !lay || s.src.week > lay.weeks) continue;
+      const c = lay.logCol0 + s.src.week - 1;
+      for (const exId of s.src.ex) {
+        const pos = lay.rows.find((r) => r.exId === exId);
+        const key = pos && colName(c) + (pos.row + 1);
+        if (key && !cells.has(key) && !kept.has(key)) cells.set(key, { r: pos.row + 1, c, styleCol: lay.logCol0, text: '', week: s.src.week });
       }
     }
     return [...cells.values()];

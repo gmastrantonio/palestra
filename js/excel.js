@@ -13,7 +13,10 @@ const Excel = (() => {
     const s = clean(text);
     const m = s.match(/(\d+)\s*[xX]\s*(\d+(?:\s*[-–/÷]\s*\d+)?'?(?:\s*\+\s*(?:max|\d+(?:-\d+)?))?)/i);
     const w = s.match(/(\d+(?:[.,]\d+)?)\s*kg/i);
-    return { text: s, sets: m ? +m[1] : null, reps: m ? m[2].replace(/\s+/g, '').replace(/[–/÷]/g, '-') : '', weight: w ? num(w[1]) : null };
+    // seconda parte di superserie e stripping: "3x15(12)" oppure "3x15+12"
+    const b = s.match(/[xX]\s*\d+(?:\s*[-–/÷]\s*\d+)?\s*(?:\(\s*(\d+(?:\s*[-–/÷]\s*\d+)?)\s*\)|\+\s*(\d+(?:\s*-\s*\d+)?))/);
+    const repsB = b ? (b[1] || b[2]).replace(/\s+/g, '').replace(/[–/÷]/g, '-') : '';
+    return { repsB, paren: !!(b && b[1]), text: s, sets: m ? +m[1] : null, reps: m ? m[2].replace(/\s+/g, '').replace(/[–/÷]/g, '-') : '', weight: w ? num(w[1]) : null };
   }
 
   // Peso di riferimento dalla colonna A ("45kg --> 47kg", "35kg - manubri 28kg", "Manubri 16kg").
@@ -38,7 +41,7 @@ const Excel = (() => {
     while ((m = re.exec(s))) {
       if (m[1]) { weight = num(m[1]); continue; }
       const set = { reps: +m[2], weight: weight ?? null };
-      if (m[3]) set.note = '+' + m[3];
+      if (m[3]) set.b = { reps: +m[3], weight: null }; // 15(12): il secondo peso nel file non c'è
       sets.push(set);
     }
     const words = s.replace(re, ' ').replace(/[-()+,]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -166,6 +169,8 @@ const Excel = (() => {
   // ---------- Backup (formato dell'app) ----------
   const WEEKS_MAX = 8;
 
+  const comboId = (label) => Object.keys(Combo.LABELS).find((k) => Combo.LABELS[k] === clean(label));
+
   function parseBackup(wb) {
     const sheet = (n) => XLSX.utils.sheet_to_json(wb.Sheets[n] || {}, { defval: '' });
     const info = Object.fromEntries(XLSX.utils.sheet_to_json(wb.Sheets.Info || {}, { header: 1 }).map((r) => [r[0], r[1]]));
@@ -173,6 +178,7 @@ const Excel = (() => {
       id: exId(r.Esercizio), name: clean(r.Esercizio), target: clean(r.Target), execution: String(r.Esecuzione || '').trim(),
       ...(/^s/i.test(clean(r.Bilanciere)) ? { barbell: true } : /^n/i.test(clean(r.Bilanciere)) ? { barbell: false } : {}),
       ...(r['Peso bilanciere (kg)'] !== '' && Number.isFinite(num(r['Peso bilanciere (kg)'])) ? { barWeight: num(r['Peso bilanciere (kg)']) } : {}),
+      ...(comboId(r.Tipo) ? { combo: comboId(r.Tipo) } : {}),
     })).filter((e) => e.name);
 
     // Programmi (backup recenti); i backup della prima versione hanno un solo programma, in Info
@@ -221,6 +227,7 @@ const Excel = (() => {
         exId: exId(r.Esercizio), name: clean(r.Esercizio), weeks,
         technique: clean(r.Tecnica), notes: clean(r.Note),
         refText: clean(r['Peso riferimento']), refWeight: refWeight(r['Peso riferimento'], r.Esercizio),
+        ...(comboId(r.Tipo) ? { combo: comboId(r.Tipo) } : {}),
       });
     }
 
@@ -235,12 +242,15 @@ const Excel = (() => {
         });
       }
       const s = smap.get(id);
+      if (r['Origine Excel'] && !s.src) s.src = JSON.parse(r['Origine Excel']); // sessione importata e poi corretta
       const eid = exId(r.Esercizio);
       let e = s.entries.find((x) => x.exId === eid);
-      if (!e) { e = { exId: eid, name: clean(r.Esercizio), prescr: clean(r.Prescrizione), sets: [], note: clean(r['Nota esercizio']) }; s.entries.push(e); }
+      if (!e) { e = { exId: eid, name: clean(r.Esercizio), prescr: clean(r.Prescrizione), sets: [], note: clean(r['Nota esercizio']), ...(comboId(r.Tipo) ? { combo: comboId(r.Tipo) } : {}) }; s.entries.push(e); }
       const w = r['Peso (kg)'];
       const set = { reps: +r.Ripetizioni || 0, weight: w === '' ? null : num(w) };
       if (clean(r['Nota serie'])) set.note = clean(r['Nota serie']);
+      const r2 = r['Ripetizioni 2'], w2 = r['Peso 2 (kg)'];
+      if (r2 !== '' && r2 != null) set.b = { reps: +r2 || 0, weight: w2 === '' || w2 == null ? null : num(w2) };
       e.sets.push(set);
     }
     for (const s of smap.values()) {
@@ -303,13 +313,13 @@ const Excel = (() => {
     const nWeeks = Math.max(4, ...workouts.flatMap((w) => w.items.map((i) => i.weeks.length)));
     const weekCols = Array.from({ length: nWeeks }, (_, k) => 'Settimana ' + (k + 1));
     add('Esercizi', exercises.map((e) => ({ Esercizio: e.name, Target: e.target, Esecuzione: e.execution,
-      Bilanciere: e.barbell == null ? '' : e.barbell ? 'sì' : 'no', 'Peso bilanciere (kg)': e.barWeight ?? '' })),
-      ['Esercizio', 'Target', 'Esecuzione', 'Bilanciere', 'Peso bilanciere (kg)']);
+      Bilanciere: e.barbell == null ? '' : e.barbell ? 'sì' : 'no', 'Peso bilanciere (kg)': e.barWeight ?? '', Tipo: Combo.LABELS[e.combo] || '' })),
+      ['Esercizio', 'Target', 'Esecuzione', 'Bilanciere', 'Peso bilanciere (kg)', 'Tipo']);
     add('Schede', workouts.flatMap((w) => w.items.map((it, i) => {
       const row = { Programma: w.program, 'ID scheda': w.id, Scheda: w.name, Ordine: i + 1, Esercizio: it.name };
       weekCols.forEach((c, k) => (row[c] = it.weeks[k] || ''));
-      return Object.assign(row, { Tecnica: it.technique, Note: it.notes, 'Peso riferimento': it.refText, 'Nota scheda': w.note || '' });
-    })), ['Programma', 'ID scheda', 'Scheda', 'Ordine', 'Esercizio', ...weekCols, 'Tecnica', 'Note', 'Peso riferimento', 'Nota scheda']);
+      return Object.assign(row, { Tecnica: it.technique, Note: it.notes, 'Peso riferimento': it.refText, Tipo: Combo.LABELS[it.combo] || '', 'Nota scheda': w.note || '' });
+    })), ['Programma', 'ID scheda', 'Scheda', 'Ordine', 'Esercizio', ...weekCols, 'Tecnica', 'Note', 'Peso riferimento', 'Tipo', 'Nota scheda']);
 
     const hist = [];
     for (const s of [...sessions].sort((a, b) => a.date.localeCompare(b.date))) {
@@ -317,13 +327,13 @@ const Excel = (() => {
         e.sets.forEach((st, i) => hist.push({
           Data: s.date, Programma: s.program || '', Scheda: s.workoutName, Settimana: s.week || '',
           Esercizio: e.name, Prescrizione: e.prescr || '', Serie: i + 1, Ripetizioni: st.reps,
-          'Peso (kg)': st.weight ?? '', 'Nota serie': st.note || '', 'Nota esercizio': e.note || '',
+          'Peso (kg)': st.weight ?? '', Tipo: Combo.LABELS[e.combo] || '', 'Ripetizioni 2': st.b?.reps ?? '', 'Peso 2 (kg)': st.b?.weight ?? '', 'Nota serie': st.note || '', 'Nota esercizio': e.note || '',
           'Nota sessione': s.note || '', 'Durata (min)': s.durationSec != null ? Math.round(s.durationSec / 6) / 10 : s.durationMin ?? '',
-          'ID sessione': s.id,
+          'ID sessione': s.id, 'Origine Excel': s.src ? JSON.stringify(s.src) : '',
         }));
       }
     }
-    add('Storico', hist, ['Data', 'Programma', 'Scheda', 'Settimana', 'Esercizio', 'Prescrizione', 'Serie', 'Ripetizioni', 'Peso (kg)', 'Nota serie', 'Nota esercizio', 'Nota sessione', 'Durata (min)', 'ID sessione']);
+    add('Storico', hist, ['Data', 'Programma', 'Scheda', 'Settimana', 'Esercizio', 'Prescrizione', 'Serie', 'Ripetizioni', 'Peso (kg)', 'Tipo', 'Ripetizioni 2', 'Peso 2 (kg)', 'Nota serie', 'Nota esercizio', 'Nota sessione', 'Durata (min)', 'ID sessione', 'Origine Excel']);
     // file originali del coach (per poter riesportare dopo un ripristino): base64 in pezzi da 30.000 caratteri
     const files = [];
     for (const p of programs) {

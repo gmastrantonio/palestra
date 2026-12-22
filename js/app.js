@@ -45,7 +45,7 @@ async function loadAll() {
   if (!programs.length) programs = await migrateV1();
   const [ex, se] = await Promise.all([DB.all('exercises'), DB.all('sessions')]);
   state.exercises = new Map(ex.map((e) => [e.id, e]));
-  state.sessions = se.sort(byDateDesc);
+  state.sessions = se.map(Combo.normalize).sort(byDateDesc);
   state.programs = programs.sort(byNumber);
   let active = (await DB.getMeta('program')) || '';
   if (!programs.some((p) => p.id === active)) active = programs.length ? programs[programs.length - 1].id : '';
@@ -94,9 +94,55 @@ function lastEntry(exId, excludeId) {
   }
   return null;
 }
-const setsText = (sets) => sets.map((s) => `${s.reps}${s.note ? `(${s.note.replace('+', '')})` : ''}${s.weight != null ? '×' + fmtKg(s.weight) : ''}`).join(' · ');
+const setText = (s) => `${s.reps}${s.weight != null ? '×' + fmtKg(s.weight) : ''}`;
+// superserie: "A 15×15 · 14×15 — B 12×20 · 10×20"; stripping: "15×10 → 12×7 · 13×10 → 10×7"
+function setsText(sets, type) {
+  if (type === 'super' && Combo.has(sets)) {
+    return `A ${sets.map(setText).join(' · ')} — B ${sets.map((s) => (s.b ? setText(s.b) : '–')).join(' · ')}`;
+  }
+  return sets.map((s) => setText(s) + (s.b ? ' → ' + setText(s.b) : '')).join(' · ');
+}
+
+// ---------- superserie e stripping ----------
+function findItem(program, workoutId, exId) {
+  const ws = state.programs.find((p) => p.id === program)?.workouts || [];
+  return ws.find((w) => w.id === workoutId)?.items.find((i) => i.exId === exId)
+    || ws.flatMap((w) => w.items).find((i) => i.exId === exId) || null;
+}
+// Tipo di un esercizio della scheda: scelta fatta a mano, poi testi del coach, poi numeri tra parentesi
+function itemType(it, program) {
+  const known = it.combo || Combo.guess(it);
+  if (known) return known;
+  const pairs = it.weeks.some((t) => Excel.parsePrescr(t).paren)
+    || state.sessions.some((s) => s.program === program && s.entries.some((e) => e.exId === it.exId && Combo.has(e.sets)));
+  if (!pairs) return 'none';
+  const ex = state.exercises.get(it.exId)?.combo;
+  return Combo.isDouble(ex) ? ex : 'pair';
+}
+// Tipo di un esercizio già registrato: conta solo se ha serie doppie
+function entryType(s, e) {
+  if (!Combo.has(e.sets)) return 'none';
+  const it = findItem(s.program, s.workoutId, e.exId);
+  const t = [e.combo, it?.combo, Combo.guess(it || e), state.exercises.get(e.exId)?.combo].find(Boolean);
+  return Combo.isDouble(t) ? t : 'pair';
+}
+// Ricorda il tipo scelto: nella scheda del programma e nell'esercizio
+async function rememberType(program, workoutId, exId, type) {
+  const it = findItem(program, workoutId, exId);
+  const p = it && state.programs.find((x) => x.id === program);
+  if (it) { it.combo = type; await DB.put('programs', p); }
+  const ex = state.exercises.get(exId);
+  if (ex && type !== 'none') { ex.combo = type; await DB.put('exercises', ex); }
+}
+const typeSegHTML = (ei, type) => `<div class="seg">${Object.entries(Combo.LABELS).map(([k, l]) =>
+  `<button data-act="type" data-e="${ei}" data-type="${k}" class="${k === type ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+const legendHTML = (e, type) => {
+  if (type === 'super') { const n = Combo.names(e); return `<div class="small legend"><b class="tag a">A</b> ${esc(n[0])}<br><b class="tag b">B</b> ${esc(n[1])}</div>`; }
+  return type === 'strip' ? '<div class="small legend muted">Stripping: <b class="tag a">1°</b> peso pieno, <b class="tag b">2°</b> peso scalato, senza pausa</div>' : '';
+};
 const entryMax = (e) => Math.max(...e.sets.filter((s) => s.reps > 0 && s.weight != null).map((s) => s.weight), -Infinity);
-const entryVolume = (e) => e.sets.reduce((v, s) => v + (s.weight || 0) * (s.reps || 0), 0);
+const setVolume = (s) => (s.weight || 0) * (s.reps || 0);
+const entryVolume = (e) => e.sets.reduce((v, s) => v + setVolume(s) + (s.b ? setVolume(s.b) : 0), 0);
 const nWeeks = (w) => Math.max(1, ...w.items.map((i) => i.weeks.length));
 
 function suggestWeek(w) {
@@ -195,7 +241,7 @@ function renderPreStart() {
       const last = lastEntry(it.exId);
       return `<div style="padding:6px 0"><b>${esc(it.name)}</b>
         <div class="small"><span class="pill acc">${esc(it.weeks[p.week - 1] || '—')}</span>
-        ${last ? `<span class="muted"> ultima: ${esc(setsText(last.entry.sets))}</span>` : ''}</div></div>`;
+        ${last ? `<span class="muted"> ultima: ${esc(setsText(last.entry.sets, entryType(last.session, last.entry)))}</span>` : ''}</div></div>`;
     }).join('')}</div>
     <div style="height:14px"></div>
     <button class="btn primary block" data-act="start">Inizia allenamento</button>`;
@@ -203,6 +249,12 @@ function renderPreStart() {
   $view.querySelector('[data-act=date]').onchange = (e) => (p.date = e.target.value || todayISO());
   $view.querySelectorAll('[data-week]').forEach((b) => (b.onclick = () => { p.week = +b.dataset.week; render(); }));
   $view.querySelector('[data-act=start]').onclick = () => startSession(w, p.week, p.date);
+}
+
+// seconda parte di una serie nella bozza; con ✓ si compila solo se c'è un valore dell'ultima volta o del coach
+function draftB(ls, target = '') {
+  const auto = ls ? (ls.b ? String(ls.b.reps) : '') : (target.match(/^\d+/) || [''])[0];
+  return { weight: ls?.b?.weight != null ? String(ls.b.weight).replace('.', ',') : '', reps: '', ph: target || auto, auto };
 }
 
 async function startSession(w, week, date) {
@@ -214,14 +266,17 @@ async function startSession(w, week, date) {
     const n = pr.sets || lastSets.length || 3;
     // obiettivo del coach: "8-12" resta un intervallo, "10" un numero
     const target = (pr.reps.match(/^\d+(?:-\d+)?/) || [''])[0];
+    const targetB = pr.repsB;
+    const combo = itemType(it, state.program);
     const sets = Array.from({ length: n }, (_, i) => {
       const ls = lastSets[i] || lastSets[lastSets.length - 1];
       const wt = ls?.weight ?? pr.weight ?? it.refWeight;
       // ph = segnaposto mostrato; auto = numero usato se si preme ✓ senza scrivere
       const auto = ls ? String(ls.reps) : (target.match(/^\d+/) || [''])[0];
-      return { weight: wt != null ? String(wt).replace('.', ',') : '', reps: '', ph: target || auto, auto, done: false };
+      return { weight: wt != null ? String(wt).replace('.', ',') : '', reps: '', ph: target || auto, auto, done: false,
+        ...(Combo.isDouble(combo) ? { b: draftB(ls, targetB) } : {}) };
     });
-    return { exId: it.exId, name: it.name, prescr, technique: it.technique, notes: it.notes, refText: it.refText, sets, note: '' };
+    return { exId: it.exId, name: it.name, combo, prescr, technique: it.technique, notes: it.notes, refText: it.refText, sets, note: '' };
   });
   state.draft = { id: 's_' + Date.now(), program: state.program, workoutId: w.id, workoutName: w.name, week, date, startedAt: Date.now(), rest: { acc: 0, since: null }, entries };
   state.preStart = null;
@@ -355,12 +410,21 @@ function saveDraftSoon() {
   saveTimer = setTimeout(() => DB.setMeta('draft', state.draft), 300);
 }
 
-function setRowHTML(ei, si, s) {
+function inputsHTML(s, part) {
+  return `<div class="unit"><input inputmode="decimal" enterkeyhint="next" data-f="weight" data-p="${part}" value="${esc(s.weight)}" placeholder="peso"><span>kg</span></div>
+    <div class="unit"><input inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" data-f="reps" data-p="${part}" value="${esc(s.reps)}" placeholder="${esc(s.ph || 'rip')}"><span>rip</span></div>`;
+}
+const DONE_BTN = '<button class="chk" data-act="done" aria-label="Serie fatta">✓</button>';
+function setRowHTML(ei, si, s, type, btn = DONE_BTN) {
+  if (Combo.isDouble(type)) {
+    const [a, b] = type === 'super' ? ['A', 'B'] : ['1°', '2°'];
+    return `<div class="set-row dbl ${s.done ? 'done' : ''}" data-e="${ei}" data-s="${si}"><div class="n">${si + 1}</div>
+      <div class="parts"><b class="tag a">${a}</b>${inputsHTML(s, 'a')}<b class="tag b">${b}</b>${inputsHTML(s.b ||= { weight: '', reps: '' }, 'b')}</div>${btn}</div>`;
+  }
   return `<div class="set-row ${s.done ? 'done' : ''}" data-e="${ei}" data-s="${si}">
     <div class="n">${si + 1}</div>
-    <div class="unit"><input inputmode="decimal" enterkeyhint="next" data-f="weight" value="${esc(s.weight)}" placeholder="peso"><span>kg</span></div>
-    <div class="unit"><input inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" data-f="reps" value="${esc(s.reps)}" placeholder="${esc(s.ph || 'rip')}"><span>rip</span></div>
-    <button class="chk" data-act="done" aria-label="Serie fatta">✓</button>
+    ${inputsHTML(s, 'a')}
+    ${btn}
   </div>`;
 }
 
@@ -379,16 +443,19 @@ function renderSession() {
           ${isBarbell(e.exId, e.name) ? `<button class="btn sm info-btn" data-act="plates" data-e="${ei}" aria-label="Dischi da caricare">ⓘ Dischi</button>` : ''}
           ${e.prescr ? `<span class="pill acc">${esc(e.prescr)}</span>` : ''}</div>
         ${info.target ? `<div class="muted small">${esc(info.target)}</div>` : ''}
-        <div class="last">${last ? `Ultima volta (${fmtDate(last.session.date)}): <b>${esc(setsText(last.entry.sets))}</b>` : 'Prima volta per questo esercizio'}</div>
+        <div class="last">${last ? `Ultima volta (${fmtDate(last.session.date)}): <b>${esc(setsText(last.entry.sets, entryType(last.session, last.entry)))}</b>` : 'Prima volta per questo esercizio'}</div>
         ${e.technique || e.notes ? `<div class="small">${e.technique ? `<span class="pill">${esc(e.technique)}</span> ` : ''}${e.notes ? `<span class="muted">${esc(e.notes)}</span>` : ''}</div>` : ''}
-        <div class="sets"><div class="set-hdr"><span>#</span><span>Peso</span><span>Ripetizioni</span><span></span></div>
-          ${e.sets.map((s, si) => setRowHTML(ei, si, s)).join('')}</div>
+        ${legendHTML(e, e.combo)}
+        ${e.combo === 'pair' ? `<div class="ask"><p class="small">Le serie di questo esercizio sono doppie, come 15(12). È una superserie o uno stripping?</p>${typeSegHTML(ei, '')}</div>` : ''}
+        <div class="sets">${Combo.isDouble(e.combo) ? '' : '<div class="set-hdr"><span>#</span><span>Peso</span><span>Ripetizioni</span><span></span></div>'}
+          ${e.sets.map((s, si) => setRowHTML(ei, si, s, e.combo)).join('')}</div>
         <div class="row" style="margin-top:10px">
           <button class="btn sm" data-act="add" data-e="${ei}">+ Serie</button>
           <button class="btn sm" data-act="rm" data-e="${ei}" ${e.sets.length <= 1 ? 'disabled' : ''}>− Serie</button>
         </div>
         <details><summary>Note ed esecuzione</summary>
           <textarea class="field" data-act="note" data-e="${ei}" placeholder="Note su questo esercizio">${esc(e.note)}</textarea>
+          ${e.combo === 'pair' ? '' : `<label class="lbl" style="margin-top:10px">Tipo di esercizio</label>${typeSegHTML(ei, e.combo || 'none')}`}
           <label class="check"><input type="checkbox" data-act="barbell" data-e="${ei}" ${isBarbell(e.exId, e.name) ? 'checked' : ''}> Esercizio con bilanciere (mostra i dischi)</label>
           ${info.execution ? `<p class="info">${esc(info.execution)}</p>` : ''}
           ${e.refText ? `<p class="muted small">Riferimento coach: ${esc(e.refText)}</p>` : ''}
@@ -405,7 +472,8 @@ function renderSession() {
     const t = ev.target;
     if (t.dataset.f) {
       const row = t.closest('.set-row');
-      d.entries[+row.dataset.e].sets[+row.dataset.s][t.dataset.f] = t.value;
+      const s = d.entries[+row.dataset.e].sets[+row.dataset.s];
+      (t.dataset.p === 'b' ? s.b : s)[t.dataset.f] = t.value;
       saveDraftSoon();
     } else if (t.dataset.act === 'note') {
       d.entries[+t.dataset.e].note = t.value; saveDraftSoon();
@@ -424,13 +492,28 @@ function renderSession() {
       s.done = !s.done;
       const auto = s.auto ?? (/^\d+$/.test(s.ph || '') ? s.ph : ''); // bozze vecchie: ph era un numero
       if (s.done && !s.reps && auto) { s.reps = auto; row.querySelector('[data-f=reps]').value = s.reps; }
+      if (s.done && s.b && Combo.isDouble(d.entries[+row.dataset.e].combo)) {
+        if (!s.b.reps && s.b.auto) { s.b.reps = s.b.auto; row.querySelector('[data-f=reps][data-p=b]').value = s.b.reps; }
+        // secondo peso scritto la prima volta: vale anche per le serie dopo, se vuote
+        if (s.b.weight) d.entries[+row.dataset.e].sets.forEach((x, i) => {
+          if (i <= +row.dataset.s || x.done || !x.b || x.b.weight) return;
+          x.b.weight = s.b.weight;
+          $view.querySelector(`.set-row[data-e="${row.dataset.e}"][data-s="${i}"] [data-f=weight][data-p=b]`).value = x.b.weight;
+        });
+      }
       row.classList.toggle('done', s.done);
       // serie fatta: il recupero riparte da zero
       if (s.done) { d.rest = { acc: 0, since: Date.now() }; refreshTimers(d); }
       saveDraftSoon();
+    } else if (act === 'type') {
+      const e = d.entries[+b.dataset.e];
+      e.combo = b.dataset.type;
+      saveDraftSoon();
+      await rememberType(d.program, d.workoutId, e.exId, e.combo);
+      const y = window.scrollY; renderSession(); window.scrollTo(0, y);
     } else if (act === 'add' || act === 'rm') {
       const e = d.entries[+b.dataset.e];
-      if (act === 'add') { const l = e.sets[e.sets.length - 1] || {}; e.sets.push({ weight: l.weight || '', reps: '', ph: l.ph || '', auto: l.auto, done: false }); }
+      if (act === 'add') { const l = e.sets[e.sets.length - 1] || {}; e.sets.push({ weight: l.weight || '', reps: '', ph: l.ph || '', auto: l.auto, done: false, ...(l.b ? { b: { ...l.b, reps: '' } } : {}) }); }
       else if (e.sets.length > 1) e.sets.pop();
       saveDraftSoon();
       const y = window.scrollY; renderSession(); window.scrollTo(0, y);
@@ -455,13 +538,23 @@ function sessionDuration(d) {
   return { durationSec: Math.round(ms / 1000), durationMin: Math.round(ms / 60000) };
 }
 
+// Dai campi di testo (allenamento o modifica) alle serie da salvare
+function savedSets(e) {
+  const dbl = Combo.isDouble(e.combo);
+  const sets = e.sets.map((s) => {
+    const r = { reps: toNum(s.reps) ?? (s.done ? toNum(s.auto ?? s.ph) : null) ?? 0, weight: toNum(s.weight) };
+    const rb = dbl && s.b ? toNum(s.b.reps) : null;
+    if (rb > 0) r.b = { reps: rb, weight: toNum(s.b.weight) };
+    if (s.note) r.note = s.note;
+    return r;
+  }).filter((s) => s.reps > 0 || s.b);
+  return { sets, ...(e.combo === 'super' || e.combo === 'strip' ? { combo: e.combo } : {}) };
+}
+
 async function finishSession() {
   const d = state.draft;
   const entries = d.entries.map((e) => ({
-    exId: e.exId, name: e.name, prescr: e.prescr, note: e.note.trim(),
-    sets: e.sets
-      .map((s) => ({ reps: toNum(s.reps) ?? (s.done ? toNum(s.auto ?? s.ph) : null), weight: toNum(s.weight) }))
-      .filter((s) => s.reps > 0),
+    exId: e.exId, name: e.name, prescr: e.prescr, note: e.note.trim(), ...savedSets(e),
   })).filter((e) => e.sets.length);
   if (!entries.length) {
     if (!confirm('Non hai inserito nessuna serie. Chiudere senza salvare?')) return;
@@ -480,7 +573,13 @@ async function finishSession() {
 // ---------- PROGRESSI ----------
 function renderProgress() {
   const withHist = new Map();
-  for (const s of state.sessions) for (const e of s.entries) if (!withHist.has(e.exId)) withHist.set(e.exId, e.name);
+  // le superserie diventano due voci, una per esercizio: exId (A) e exId + '::B'
+  const nameB = new Map();
+  for (const s of state.sessions) for (const e of s.entries) {
+    if (!withHist.has(e.exId)) withHist.set(e.exId, e.name);
+    if (!nameB.has(e.exId) && entryType(s, e) === 'super') nameB.set(e.exId, Combo.names({ ...findItem(s.program, s.workoutId, e.exId), name: e.name }));
+  }
+  nameB.forEach(([a, b], k) => { withHist.set(k, `${a} (A)`); withHist.set(k + '::B', b === 'Secondo esercizio' ? `${a} – secondo esercizio (B)` : `${b} (B)`); });
   if (!withHist.size) {
     $view.innerHTML = `<div class="empty"><div class="big">📈</div><p>Ancora nessun dato. Registra un allenamento o importa lo storico.</p></div>`;
     return;
@@ -488,13 +587,22 @@ function renderProgress() {
   const list = [...withHist].sort((a, b) => a[1].localeCompare(b[1], 'it'));
   if (!withHist.has(state.progressEx)) state.progressEx = list[0][0];
   const id = state.progressEx;
-  const all = state.sessions.filter((s) => s.entries.some((e) => e.exId === id));
+  const isB = id.endsWith('::B'), exId = isB ? id.slice(0, -3) : id;
+  // parte da mostrare: nelle superserie solo A o solo B, altrimenti l'esercizio intero
+  const pick = (s) => {
+    const e = s.entries.find((x) => x.exId === exId);
+    if (!e) return null;
+    if (entryType(s, e) !== 'super') return isB ? null : e;
+    const sets = isB ? e.sets.filter((x) => x.b).map((x) => x.b) : e.sets.map(({ b, ...x }) => x).filter((x) => x.reps > 0);
+    return sets.length ? { ...e, sets } : null;
+  };
+  const all = state.sessions.filter(pick);
   // programmi in cui compare l'esercizio, dal più recente
   const progs = [...new Set(all.map((s) => s.program || ''))]
     .sort((a, b) => byNumber(state.programs.find((p) => p.id === b) || { number: Excel.programNumber(b) }, state.programs.find((p) => p.id === a) || { number: Excel.programNumber(a) }));
   if (state.progressProg !== 'all' && !progs.includes(state.progressProg)) state.progressProg = 'all';
   const rows = all.filter((s) => state.progressProg === 'all' || (s.program || '') === state.progressProg)
-    .map((s) => ({ s, e: s.entries.find((x) => x.exId === id) })).reverse(); // dal più vecchio
+    .map((s) => ({ s, e: pick(s) })).reverse(); // dal più vecchio
   // dove inizia ogni programma, per le linee verticali sui grafici
   const marks = [];
   rows.forEach(({ s }, i) => { if (!i || (rows[i - 1].s.program || '') !== (s.program || '')) marks.push({ x: new Date(s.date + 'T12:00:00'), label: progLabel(s.program) }); });
@@ -538,6 +646,7 @@ window.addEventListener('resize', () => { if (state.tab === 'progress') renderPr
 
 // ---------- STORICO ----------
 function renderHistory() {
+  if (state.edit) return renderEdit();
   if (!state.sessions.length) {
     $view.innerHTML = `<div class="empty"><div class="big">🗓️</div><p>Nessun allenamento registrato.</p></div>`;
     return;
@@ -550,20 +659,23 @@ function renderHistory() {
     return `${head}<div class="card">
       <button class="sess-sum" data-open="${esc(s.id)}">
         <div><b>${esc(s.workoutName)}</b>${s.week ? ` <span class="muted">· sett. ${s.week}</span>` : ''}
-          <div class="muted small">${fmtDate(s.date)}${sessionSec(s) ? ` · ⏱ ${fmtDur(sessionSec(s))}` : ''} · ${s.entries.length} esercizi${vol ? ` · ${fmtKg(vol)} kg vol.` : ''}${s.imported ? ' · da Excel' : ''}</div></div>
+          <div class="muted small">${fmtDate(s.date)}${sessionSec(s) ? ` · ⏱ ${fmtDur(sessionSec(s))}` : ''} · ${s.entries.length} esercizi${vol ? ` · ${fmtKg(vol)} kg vol.` : ''}${s.imported ? (s.src ? ' · da Excel, modificata' : ' · da Excel') : ''}</div></div>
         <span class="chev muted">${open ? '▾' : '▸'}</span></button>
       ${open ? `<div class="sess-detail">
         ${s.entries.map((e) => `<div class="ex"><b>${esc(e.name)}</b>${e.prescr ? ` <span class="pill">${esc(e.prescr)}</span>` : ''}
-          <div class="sets-txt">${esc(setsText(e.sets))}${e.note ? ` — ${esc(e.note)}` : ''}</div></div>`).join('')}
+          <div class="sets-txt">${esc(setsText(e.sets, entryType(s, e)))}${e.note ? ` — ${esc(e.note)}` : ''}</div></div>`).join('')}
         ${s.program || sessionSec(s) ? `<p class="muted small">${esc(s.program || '')}${sessionSec(s) ? `${s.program ? ' · ' : ''}durata ${fmtDur(sessionSec(s))}` : ''}</p>` : ''}
-        <button class="btn sm danger" data-del="${esc(s.id)}">Elimina sessione</button>
+        <div class="row"><button class="btn sm primary" data-edit="${esc(s.id)}">Modifica</button>
+        <button class="btn sm danger" data-del="${esc(s.id)}">Elimina sessione</button></div>
       </div>` : ''}
     </div>`;
   }).join('');
   $view.onclick = async (ev) => {
     const o = ev.target.closest('[data-open]');
     const del = ev.target.closest('[data-del]');
-    if (del) {
+    const ed = ev.target.closest('[data-edit]');
+    if (ed) startEdit(state.sessions.find((s) => s.id === ed.dataset.edit));
+    else if (del) {
       if (!confirm('Eliminare definitivamente questa sessione?')) return;
       await DB.del('sessions', del.dataset.del);
       state.sessions = state.sessions.filter((s) => s.id !== del.dataset.del);
@@ -573,6 +685,98 @@ function renderHistory() {
       renderHistory();
     }
   };
+}
+
+// ---------- modifica di una sessione già registrata ----------
+const numText = (n) => (n == null ? '' : String(n).replace('.', ','));
+
+function startEdit(s) {
+  const min = sessionSec(s) != null ? String(Math.round(sessionSec(s) / 60)) : '';
+  state.edit = {
+    id: s.id, date: s.date, week: s.week ? String(s.week) : '', min, min0: min, dirty: false, y: window.scrollY,
+    entries: s.entries.map((e) => ({
+      exId: e.exId, name: e.name, prescr: e.prescr, note: e.note || '', combo: entryType(s, e), changed: false, typed: false,
+      technique: findItem(s.program, s.workoutId, e.exId)?.technique, notes: findItem(s.program, s.workoutId, e.exId)?.notes,
+      sets: e.sets.map((x) => ({ weight: numText(x.weight), reps: numText(x.reps), note: x.note, ...(x.b ? { b: { weight: numText(x.b.weight), reps: numText(x.b.reps) } } : {}) })),
+    })),
+  };
+  renderEdit(); window.scrollTo(0, 0);
+}
+
+function closeEdit() {
+  const y = state.edit.y;
+  state.edit = null; renderHistory(); window.scrollTo(0, y);
+}
+
+function renderEdit() {
+  const d = state.edit, s = state.sessions.find((x) => x.id === d.id);
+  const trash = '<button class="chk" data-act="del-set" aria-label="Togli questa serie">🗑</button>';
+  $view.innerHTML = `
+    <div class="card"><div class="row"><div class="grow"><h3>${esc(s.workoutName)}</h3>
+      <div class="muted small">${esc(s.program || '')}${s.imported ? ' · da Excel' : ''}</div></div><span class="pill acc">modifica</span></div>
+      <label class="lbl" style="margin-top:10px">Data</label><input type="date" class="field" data-h="date" value="${esc(d.date)}">
+      <div class="two"><div><label class="lbl">Settimana</label><input class="field" inputmode="numeric" data-h="week" value="${esc(d.week)}" placeholder="–"></div>
+      <div><label class="lbl">Durata (min)</label><input class="field" inputmode="numeric" data-h="min" value="${esc(d.min)}" placeholder="–"></div></div></div>
+    ${d.entries.map((e, ei) => `<div class="card" data-card="${ei}">
+      <div class="ex-head"><div class="ex-name">${esc(e.name)}</div>${e.prescr ? `<span class="pill acc">${esc(e.prescr)}</span>` : ''}</div>
+      ${e.combo === 'pair' ? '<p class="small">Serie doppie, come 15(12): è una superserie o uno stripping?</p>' : '<label class="lbl" style="margin-top:8px">Tipo di esercizio</label>'}
+      ${typeSegHTML(ei, e.combo)}
+      ${legendHTML(e, e.combo)}
+      <div class="sets">${e.sets.map((x, si) => setRowHTML(ei, si, x, e.combo, trash)).join('') || '<p class="muted small">Nessuna serie: salvando, l\'esercizio viene tolto da questa sessione.</p>'}</div>
+      <div class="row" style="margin-top:10px"><button class="btn sm" data-act="add" data-e="${ei}">+ Serie</button></div>
+      <label class="lbl" style="margin-top:10px">Note</label><textarea class="field" data-act="note" data-e="${ei}">${esc(e.note)}</textarea>
+    </div>`).join('')}
+    <div class="sticky-actions"><button class="btn" data-act="cancel">Annulla</button><button class="btn primary grow" data-act="save">Salva modifiche</button></div>`;
+
+  $view.oninput = (ev) => {
+    const t = ev.target;
+    d.dirty = true;
+    if (t.dataset.h) { d[t.dataset.h] = t.value; return; }
+    if (t.dataset.act === 'note') { const e = d.entries[+t.dataset.e]; e.note = t.value; e.changed = true; return; }
+    const row = t.closest('.set-row'), e = d.entries[+row.dataset.e], x = e.sets[+row.dataset.s];
+    (t.dataset.p === 'b' ? x.b : x)[t.dataset.f] = t.value; e.changed = true;
+  };
+  $view.onclick = (ev) => {
+    const b = ev.target.closest('button[data-act]');
+    if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'cancel') { if (!d.dirty || confirm('Annullare le modifiche a questa sessione?')) closeEdit(); return; }
+    if (act === 'save') return saveEdit();
+    d.dirty = true;
+    const row = b.closest('.set-row'), e = d.entries[+(row || b).dataset.e];
+    e.changed = true;
+    if (act === 'del-set') e.sets.splice(+row.dataset.s, 1);
+    else if (act === 'add') { const l = e.sets[e.sets.length - 1]; e.sets.push({ weight: l?.weight || '', reps: '', ...(l?.b ? { b: { weight: l.b.weight, reps: '' } } : {}) }); }
+    else if (act === 'type') { e.combo = b.dataset.type; e.typed = true; }
+    const y = window.scrollY; renderEdit(); window.scrollTo(0, y);
+  };
+}
+
+async function saveEdit() {
+  const d = state.edit, old = state.sessions.find((x) => x.id === d.id);
+  const week = d.week.trim() ? toNum(d.week) : null, min = d.min.trim() ? toNum(d.min) : null;
+  if (!d.date) return toast('Scegli una data');
+  if (d.week.trim() && !(Number.isInteger(week) && week > 0)) return toast('La settimana deve essere un numero, per esempio 1');
+  if (d.min.trim() && !(min >= 0)) return toast('La durata deve essere in minuti');
+  const entries = d.entries.map((e, i) => {
+    if (!e.changed) return old.entries[i];
+    // "raw" (testo della cella Excel) non vale più per un esercizio corretto
+    return { exId: e.exId, name: e.name, prescr: e.prescr, note: e.note.trim(), ...savedSets(e) };
+  }).filter((e) => e.sets.length);
+  if (!entries.length) return toast('Non resta nessuna serie: usa "Elimina sessione"');
+  const s = { ...old, date: d.date, week, entries };
+  if (d.min !== d.min0) { // se non cambia restano i secondi esatti
+    delete s.durationSec; delete s.durationMin;
+    if (min != null) Object.assign(s, { durationSec: Math.round(min * 60), durationMin: Math.round(min) });
+  }
+  // importata: ricorda da dove veniva, così un nuovo import non la sovrascrive e l'export la corregge
+  if (old.imported && !old.src) s.src = { week: old.week, ex: old.entries.map((e) => e.exId) };
+  await DB.put('sessions', s);
+  for (const e of d.entries) if (e.typed) await rememberType(s.program, s.workoutId, e.exId, e.combo);
+  state.sessions = state.sessions.map((x) => (x.id === s.id ? s : x)).sort(byDateDesc);
+  state.openSession = s.id;
+  closeEdit();
+  toast('Modifiche salvate ✅');
 }
 
 // ---------- DATI ----------
@@ -719,8 +923,10 @@ async function deleteProgram(id) {
 // Le settimane già registrate nell'app (e magari riesportate nel file del coach) non vanno duplicate.
 function newImported(sessions) {
   const key = (s) => `${s.program}|${s.workoutId}|${s.week}`;
-  const recorded = new Set(state.sessions.filter((s) => !s.imported).map(key));
-  return sessions.filter((s) => !recorded.has(key(s)));
+  // le sessioni importate e poi corrette a mano (src) contano come registrate
+  const mine = state.sessions.filter((s) => !s.imported || s.src);
+  const recorded = new Set(mine.map(key)), ids = new Set(mine.map((s) => s.id));
+  return sessions.filter((s) => !recorded.has(key(s)) && !ids.has(s.id));
 }
 
 function previewHTML(p) {
@@ -833,7 +1039,10 @@ async function applyImport() {
       if (p.withHistory) sessions.push(...Excel.assignDates(structuredClone(newImported(r.sessions)), week1));
       programs.push({
         id: r.program, name: r.program, number: r.number, weeks: r.weeks, week1,
-        workouts: r.workouts.map((w) => ({ ...w, program: r.program })),
+        workouts: r.workouts.map((w) => ({ ...w, program: r.program, items: w.items.map((i) => {
+          const combo = old?.workouts.find((x) => x.id === w.id)?.items.find((x) => x.exId === i.exId)?.combo; // tipo già scelto a mano
+          return combo ? { ...i, combo } : i;
+        }) })),
         coach: { name: it.fileName, data: r.original, layout: r.layout }, importedAt: Date.now(),
       });
       for (const e of r.exercises) {

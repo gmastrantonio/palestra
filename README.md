@@ -93,6 +93,21 @@ Gli esercizi con il bilanciere sono riconosciuti dal nome (panca, squat, stacco,
 Per cambiarlo su un esercizio: **Note ed esecuzione** → *Esercizio con bilanciere*.
 Entrambe le scelte restano salvate ed entrano nel backup (colonne *Bilanciere* e *Peso bilanciere (kg)* del foglio Esercizi).
 
+## Superserie e stripping
+
+Le ripetizioni scritte come `15(12)` sono serie doppie: 15 è la prima parte, 12 la seconda.
+
+- **Superserie**: due esercizi diversi, righe **A** e **B**. Nei Progressi sono due voci separate.
+- **Stripping** (drop set): stesso esercizio con il peso scalato, righe **1°** e **2°**. Il peso massimo conta solo la prima parte, il volume entrambe.
+
+Ogni parte ha il suo peso, con un solo ✓ per la serie. Il tipo si ricava da nome, tecnica e note del coach ("superserie", "superset", "SS", "stripping", "drop set", oppure "ESERCIZIO + ESERCIZIO"); se ci sono valori come `15(12)` ma il tipo non è chiaro, l'app lo chiede e lo ricorda. Si cambia in **Note ed esecuzione** → *Tipo di esercizio*.
+Nell'Excel del coach resta `15(12)`: il peso della seconda parte sta solo nell'app e nel backup. Per lo storico importato è vuoto (e fuori dal volume) finché non lo scrivi.
+
+## Correggere una sessione
+
+**Storico** → apri la sessione → **Modifica**: data, settimana, durata, tipo, pesi, ripetizioni, note, serie da aggiungere o togliere.
+Vale anche per le sessioni importate: un nuovo import dello stesso programma non sovrascrive le correzioni, e l'export nell'Excel del coach le riporta (svuotando le celle di esercizi tolti o spostati di settimana).
+
 ## Settimane fatte e da fare
 
 Nell'elenco dei giorni, i pallini mostrano le settimane del programma in uso: verdi quelle fatte, vuoti quelle da fare (es. 2/4 fatte).
