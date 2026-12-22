@@ -540,8 +540,8 @@ function renderSession() {
       const e = d.entries[+b.dataset.e];
       e.combo = b.dataset.type;
       saveDraftSoon();
-      await rememberType(d.program, d.workoutId, e.exId, e.combo);
       const y = window.scrollY; renderSession(); window.scrollTo(0, y);
+      await rememberType(d.program, d.workoutId, e.exId, e.combo);
     } else if (act === 'add' || act === 'rm') {
       const e = d.entries[+b.dataset.e];
       if (act === 'add') { const l = e.sets[e.sets.length - 1] || {}; e.sets.push({ weight: l.weight || '', reps: '', ph: l.ph || '', auto: l.auto, done: false, ...(l.b ? { b: { ...l.b, reps: '', more: [] } } : {}) }); }
