@@ -14,7 +14,7 @@ const Excel = (() => {
     const m = s.match(/(\d+)\s*[xX]\s*(\d+(?:\s*[-–/÷]\s*\d+)?'?(?:\s*\+\s*(?:max|\d+(?:-\d+)?))?)/i);
     const w = s.match(/(\d+(?:[.,]\d+)?)\s*kg/i);
     // seconda parte di superserie e stripping: "3x15(12)" oppure "3x15+12"
-    const b = s.match(/[xX]\s*\d+(?:\s*[-–/÷]\s*\d+)?\s*(?:\(\s*(\d+(?:\s*[-–/÷]\s*\d+)?)\s*\)|\+\s*(\d+(?:\s*-\s*\d+)?))/);
+    const b = s.match(/[xX]\s*\d+(?:\s*[-–/÷]\s*\d+)?\s*(?:\(\s*(\d+(?:\s*[-–/÷+]\s*\d+)*)\s*\)|\+\s*(\d+(?:\s*[-+]\s*\d+)*))/);
     const repsB = b ? (b[1] || b[2]).replace(/\s+/g, '').replace(/[–/÷]/g, '-') : '';
     return { repsB, paren: !!(b && b[1]), text: s, sets: m ? +m[1] : null, reps: m ? m[2].replace(/\s+/g, '').replace(/[–/÷]/g, '-') : '', weight: w ? num(w[1]) : null };
   }
@@ -30,18 +30,27 @@ const Excel = (() => {
     return m ? num(m[1]) : null;
   }
 
+  // "12" -> { reps: 12 }, "4-3" -> { reps: 4, more: [3] }
+  function partB(text, weight) {
+    const [first, ...more] = String(text).match(/\d+/g).map(Number);
+    return { reps: first, weight, ...(more.length ? { more } : {}) };
+  }
+
   // Ripetizioni annotate: "10- 10-10", "15(10)- 15(10)-15(8)", "26kg 5 22kg 5-4", "Sdraiato 45kg 12- 10-6"
-  function parseLog(text, defaultWeight) {
+  // restPause: anche "10+4+3" è una serie sola
+  function parseLog(text, defaultWeight, restPause = false) {
     const s = clean(text);
     if (!s || !/\d/.test(s)) return null;
     const sets = [];
     let weight = defaultWeight;
-    const re = /(\d+(?:[.,]\d+)?)\s*kg|(\d+)(?:\s*\((\d+)\))?/gi;
+    const more = '(\\d+(?:\\s*[-+]\\s*\\d+)*)';
+    const re = new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*kg|(\\d+)(?:\\s*\\(\\s*${more}\\s*\\)${restPause ? '|((?:\\s*\\+\\s*\\d+(?![\\d.,]|\\s*kg))+)' : ''})?`, 'gi');
     let m;
     while ((m = re.exec(s))) {
       if (m[1]) { weight = num(m[1]); continue; }
       const set = { reps: +m[2], weight: weight ?? null };
-      if (m[3]) set.b = { reps: +m[3], weight: null }; // 15(12): il secondo peso nel file non c'è
+      const b = m[3] || m[4]; // 15(12) o 10(4-3): il secondo peso nel file non c'è
+      if (b) set.b = partB(b, null);
       sets.push(set);
     }
     const words = s.replace(re, ' ').replace(/[-()+,]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -135,7 +144,7 @@ const Excel = (() => {
         });
         logCols.forEach((c, k) => {
           const pr = parsePrescr(weeks[k]);
-          const log = parseLog(x[c], pr.weight ?? ref);
+          const log = parseLog(x[c], pr.weight ?? ref, Combo.guess(workout.items[workout.items.length - 1]) === 'rest');
           if (log && log.sets.length) {
             daySessions[k].entries.push({ exId: id, name, prescr: weeks[k] || '', sets: log.sets, note: log.note, raw: log.raw });
           }
@@ -250,7 +259,7 @@ const Excel = (() => {
       const set = { reps: +r.Ripetizioni || 0, weight: w === '' ? null : num(w) };
       if (clean(r['Nota serie'])) set.note = clean(r['Nota serie']);
       const r2 = r['Ripetizioni 2'], w2 = r['Peso 2 (kg)'];
-      if (r2 !== '' && r2 != null) set.b = { reps: +r2 || 0, weight: w2 === '' || w2 == null ? null : num(w2) };
+      if (/\d/.test(r2 ?? '')) set.b = partB(r2, w2 === '' || w2 == null ? null : num(w2));
       e.sets.push(set);
     }
     for (const s of smap.values()) {
@@ -327,7 +336,7 @@ const Excel = (() => {
         e.sets.forEach((st, i) => hist.push({
           Data: s.date, Programma: s.program || '', Scheda: s.workoutName, Settimana: s.week || '',
           Esercizio: e.name, Prescrizione: e.prescr || '', Serie: i + 1, Ripetizioni: st.reps,
-          'Peso (kg)': st.weight ?? '', Tipo: Combo.LABELS[e.combo] || '', 'Ripetizioni 2': st.b?.reps ?? '', 'Peso 2 (kg)': st.b?.weight ?? '', 'Nota serie': st.note || '', 'Nota esercizio': e.note || '',
+          'Peso (kg)': st.weight ?? '', Tipo: Combo.LABELS[e.combo] || '', 'Ripetizioni 2': st.b ? (st.b.more?.length ? Combo.reps(st.b).join('-') : st.b.reps) : '', 'Peso 2 (kg)': st.b?.weight ?? '', 'Nota serie': st.note || '', 'Nota esercizio': e.note || '',
           'Nota sessione': s.note || '', 'Durata (min)': s.durationSec != null ? Math.round(s.durationSec / 6) / 10 : s.durationMin ?? '',
           'ID sessione': s.id, 'Origine Excel': s.src ? JSON.stringify(s.src) : '',
         }));

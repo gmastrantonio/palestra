@@ -13,7 +13,7 @@ const Coach = (() => {
 
   // Serie -> testo nello stile del coach: "10-10-8" oppure "26kg 5 22kg 5-4" se il peso cambia.
   function formatSets(sets, base) {
-    const rep = (s) => `${s.reps}${s.b ? `(${s.b.reps})` : ''}`;
+    const rep = (s) => `${s.reps}${s.b ? `(${Combo.reps(s.b).join('-')})` : ''}`;
     const w = (s) => s.weight ?? base;
     if (sets.every((s) => w(s) === base || w(s) == null)) return sets.map(rep).join('-');
     const groups = [];

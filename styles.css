@@ -239,3 +239,10 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .ask p { margin: 0 0 6px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 .sess-detail .row .btn { flex: 1; }
+
+/* rest pause: riprese sotto la serie */
+.seg.types { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
+.minis { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.set-row .minis input { min-height: 46px; font-size: 18px; }
+.parts.rp { grid-template-columns: 32px 1fr 1fr !important; }
+.rp-btn { min-height: 46px; padding: 0; border: 0; background: none; font-size: 20px; }

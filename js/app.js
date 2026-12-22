@@ -96,11 +96,13 @@ function lastEntry(exId, excludeId) {
 }
 const setText = (s) => `${s.reps}${s.weight != null ? '×' + fmtKg(s.weight) : ''}`;
 // superserie: "A 15×15 · 14×15 — B 12×20 · 10×20"; stripping: "15×10 → 12×7 · 13×10 → 10×7"
+// rest pause: "10+4+3×80"
 function setsText(sets, type) {
+  if (type === 'rest') return sets.map((s) => setText({ reps: [s.reps, ...(s.b ? Combo.reps(s.b) : [])].join('+'), weight: s.weight })).join(' · ');
   if (type === 'super' && Combo.has(sets)) {
-    return `A ${sets.map(setText).join(' · ')} — B ${sets.map((s) => (s.b ? setText(s.b) : '–')).join(' · ')}`;
+    return `A ${sets.map(setText).join(' · ')} — B ${sets.map((s) => (s.b ? setText({ ...s.b, reps: Combo.reps(s.b).join('-') }) : '–')).join(' · ')}`;
   }
-  return sets.map((s) => setText(s) + (s.b ? ' → ' + setText(s.b) : '')).join(' · ');
+  return sets.map((s) => setText(s) + (s.b ? ' → ' + setText(s.b) + (s.b.more || []).map((r) => ' → ' + r).join('') : '')).join(' · ');
 }
 
 // ---------- superserie e stripping ----------
@@ -134,15 +136,17 @@ async function rememberType(program, workoutId, exId, type) {
   const ex = state.exercises.get(exId);
   if (ex && type !== 'none') { ex.combo = type; await DB.put('exercises', ex); }
 }
-const typeSegHTML = (ei, type) => `<div class="seg">${Object.entries(Combo.LABELS).map(([k, l]) =>
+const typeSegHTML = (ei, type) => `<div class="seg types">${Object.entries(Combo.LABELS).map(([k, l]) =>
   `<button data-act="type" data-e="${ei}" data-type="${k}" class="${k === type ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const legendHTML = (e, type) => {
   if (type === 'super') { const n = Combo.names(e); return `<div class="small legend"><b class="tag a">A</b> ${esc(n[0])}<br><b class="tag b">B</b> ${esc(n[1])}</div>`; }
+  if (type === 'rest') return '<div class="small legend muted">Rest pause: stesso peso. Dopo la serie, 10–20 secondi di pausa e altre ripetizioni, da scrivere nelle caselle sotto</div>';
   return type === 'strip' ? '<div class="small legend muted">Stripping: <b class="tag a">1°</b> peso pieno, <b class="tag b">2°</b> peso scalato, senza pausa</div>' : '';
 };
 const entryMax = (e) => Math.max(...e.sets.filter((s) => s.reps > 0 && s.weight != null).map((s) => s.weight), -Infinity);
 const setVolume = (s) => (s.weight || 0) * (s.reps || 0);
-const entryVolume = (e) => e.sets.reduce((v, s) => v + setVolume(s) + (s.b ? setVolume(s.b) : 0), 0);
+const volumeB = (s, type) => (type === 'rest' ? (s.weight || 0) * Combo.reps(s.b).reduce((a, b) => a + b, 0) : setVolume(s.b));
+const entryVolume = (e, type) => e.sets.reduce((v, s) => v + setVolume(s) + (s.b ? volumeB(s, type) : 0), 0);
 const nWeeks = (w) => Math.max(1, ...w.items.map((i) => i.weeks.length));
 
 function suggestWeek(w) {
@@ -254,7 +258,9 @@ function renderPreStart() {
 // seconda parte di una serie nella bozza; con ✓ si compila solo se c'è un valore dell'ultima volta o del coach
 function draftB(ls, target = '') {
   const auto = ls ? (ls.b ? String(ls.b.reps) : '') : (target.match(/^\d+/) || [''])[0];
-  return { weight: ls?.b?.weight != null ? String(ls.b.weight).replace('.', ',') : '', reps: '', ph: target || auto, auto };
+  // riprese del rest pause: quelle dell'ultima volta o "4-3" / "4+3" del coach
+  const autos = ls ? (ls.b ? Combo.reps(ls.b).map(String) : []) : target.match(/\d+/g) || [];
+  return { weight: ls?.b?.weight != null ? String(ls.b.weight).replace('.', ',') : '', reps: '', ph: target || auto, auto, more: [], autos };
 }
 
 async function startSession(w, week, date) {
@@ -415,7 +421,24 @@ function inputsHTML(s, part) {
     <div class="unit"><input inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" data-f="reps" data-p="${part}" value="${esc(s.reps)}" placeholder="${esc(s.ph || 'rip')}"><span>rip</span></div>`;
 }
 const DONE_BTN = '<button class="chk" data-act="done" aria-label="Serie fatta">✓</button>';
+// caselle delle riprese nel rest pause: m0 = b.reps, m1, m2… = b.more
+function minisHTML(b) {
+  const n = Math.max(3, 1 + b.more.length, b.autos?.length || 0);
+  return `<div class="minis">${Array.from({ length: n }, (_, k) => `<input inputmode="numeric" pattern="[0-9]*" data-f="reps" data-p="m${k}"
+    value="${esc((k ? b.more[k - 1] : b.reps) || '')}" placeholder="${esc(b.autos?.[k] || '–')}" aria-label="Ripresa ${k + 1}">`).join('')}</div>`;
+}
+function setField(s, t) {
+  const m = /^m(\d+)$/.exec(t.dataset.p);
+  if (m && +m[1]) { s.b.more[+m[1] - 1] = t.value; for (let i = 0; i < s.b.more.length; i++) s.b.more[i] ??= ''; }
+  else (t.dataset.p === 'a' ? s : s.b)[t.dataset.f] = t.value;
+}
 function setRowHTML(ei, si, s, type, btn = DONE_BTN) {
+  if (type === 'rest') {
+    s.b ||= { weight: '', reps: '' }; s.b.more ||= [];
+    return `<div class="set-row dbl ${s.done ? 'done' : ''}" data-e="${ei}" data-s="${si}"><div class="n">${si + 1}</div>
+      <div class="parts rp"><span></span>${inputsHTML(s, 'a')}${btn === DONE_BTN
+        ? '<button class="rp-btn" data-act="rp-pause" aria-label="Fai partire la pausa">⏱</button>' : '<b class="tag b">+</b>'}${minisHTML(s.b)}</div>${btn}</div>`;
+  }
   if (Combo.isDouble(type)) {
     const [a, b] = type === 'super' ? ['A', 'B'] : ['1°', '2°'];
     return `<div class="set-row dbl ${s.done ? 'done' : ''}" data-e="${ei}" data-s="${si}"><div class="n">${si + 1}</div>
@@ -446,7 +469,7 @@ function renderSession() {
         <div class="last">${last ? `Ultima volta (${fmtDate(last.session.date)}): <b>${esc(setsText(last.entry.sets, entryType(last.session, last.entry)))}</b>` : 'Prima volta per questo esercizio'}</div>
         ${e.technique || e.notes ? `<div class="small">${e.technique ? `<span class="pill">${esc(e.technique)}</span> ` : ''}${e.notes ? `<span class="muted">${esc(e.notes)}</span>` : ''}</div>` : ''}
         ${legendHTML(e, e.combo)}
-        ${e.combo === 'pair' ? `<div class="ask"><p class="small">Le serie di questo esercizio sono doppie, come 15(12). È una superserie o uno stripping?</p>${typeSegHTML(ei, '')}</div>` : ''}
+        ${e.combo === 'pair' ? `<div class="ask"><p class="small">Le serie di questo esercizio sono doppie, come 15(12). È una superserie, uno stripping o un rest pause?</p>${typeSegHTML(ei, '')}</div>` : ''}
         <div class="sets">${Combo.isDouble(e.combo) ? '' : '<div class="set-hdr"><span>#</span><span>Peso</span><span>Ripetizioni</span><span></span></div>'}
           ${e.sets.map((s, si) => setRowHTML(ei, si, s, e.combo)).join('')}</div>
         <div class="row" style="margin-top:10px">
@@ -473,7 +496,7 @@ function renderSession() {
     if (t.dataset.f) {
       const row = t.closest('.set-row');
       const s = d.entries[+row.dataset.e].sets[+row.dataset.s];
-      (t.dataset.p === 'b' ? s.b : s)[t.dataset.f] = t.value;
+      setField(s, t);
       saveDraftSoon();
     } else if (t.dataset.act === 'note') {
       d.entries[+t.dataset.e].note = t.value; saveDraftSoon();
@@ -492,7 +515,13 @@ function renderSession() {
       s.done = !s.done;
       const auto = s.auto ?? (/^\d+$/.test(s.ph || '') ? s.ph : ''); // bozze vecchie: ph era un numero
       if (s.done && !s.reps && auto) { s.reps = auto; row.querySelector('[data-f=reps]').value = s.reps; }
-      if (s.done && s.b && Combo.isDouble(d.entries[+row.dataset.e].combo)) {
+      if (s.done && s.b && d.entries[+row.dataset.e].combo === 'rest') {
+        // riprese non scritte: quelle dell'ultima volta (se ne hai scritta anche una sola, vale quello che hai scritto)
+        if (!s.b.reps && !s.b.more.some(Boolean) && s.b.autos?.length) {
+          [s.b.reps, ...s.b.more] = s.b.autos;
+          s.b.autos.forEach((v, k) => { row.querySelector(`[data-p=m${k}]`).value = v; });
+        }
+      } else if (s.done && s.b && Combo.isDouble(d.entries[+row.dataset.e].combo)) {
         if (!s.b.reps && s.b.auto) { s.b.reps = s.b.auto; row.querySelector('[data-f=reps][data-p=b]').value = s.b.reps; }
         // secondo peso scritto la prima volta: vale anche per le serie dopo, se vuote
         if (s.b.weight) d.entries[+row.dataset.e].sets.forEach((x, i) => {
@@ -505,6 +534,8 @@ function renderSession() {
       // serie fatta: il recupero riparte da zero
       if (s.done) { d.rest = { acc: 0, since: Date.now() }; refreshTimers(d); }
       saveDraftSoon();
+    } else if (act === 'rp-pause') { // pausa breve dentro la serie: il recupero riparte da zero
+      d.rest = { acc: 0, since: Date.now() }; refreshTimers(d); saveDraftSoon();
     } else if (act === 'type') {
       const e = d.entries[+b.dataset.e];
       e.combo = b.dataset.type;
@@ -513,7 +544,7 @@ function renderSession() {
       const y = window.scrollY; renderSession(); window.scrollTo(0, y);
     } else if (act === 'add' || act === 'rm') {
       const e = d.entries[+b.dataset.e];
-      if (act === 'add') { const l = e.sets[e.sets.length - 1] || {}; e.sets.push({ weight: l.weight || '', reps: '', ph: l.ph || '', auto: l.auto, done: false, ...(l.b ? { b: { ...l.b, reps: '' } } : {}) }); }
+      if (act === 'add') { const l = e.sets[e.sets.length - 1] || {}; e.sets.push({ weight: l.weight || '', reps: '', ph: l.ph || '', auto: l.auto, done: false, ...(l.b ? { b: { ...l.b, reps: '', more: [] } } : {}) }); }
       else if (e.sets.length > 1) e.sets.pop();
       saveDraftSoon();
       const y = window.scrollY; renderSession(); window.scrollTo(0, y);
@@ -543,12 +574,12 @@ function savedSets(e) {
   const dbl = Combo.isDouble(e.combo);
   const sets = e.sets.map((s) => {
     const r = { reps: toNum(s.reps) ?? (s.done ? toNum(s.auto ?? s.ph) : null) ?? 0, weight: toNum(s.weight) };
-    const rb = dbl && s.b ? toNum(s.b.reps) : null;
-    if (rb > 0) r.b = { reps: rb, weight: toNum(s.b.weight) };
+    const [rb, ...more] = dbl && s.b ? Combo.reps(s.b).map(toNum).filter((x) => x > 0) : [];
+    if (rb) r.b = { reps: rb, weight: e.combo === 'rest' ? null : toNum(s.b.weight), ...(more.length ? { more } : {}) };
     if (s.note) r.note = s.note;
     return r;
   }).filter((s) => s.reps > 0 || s.b);
-  return { sets, ...(e.combo === 'super' || e.combo === 'strip' ? { combo: e.combo } : {}) };
+  return { sets, ...(Combo.isDouble(e.combo) && e.combo !== 'pair' ? { combo: e.combo } : {}) };
 }
 
 async function finishSession() {
@@ -608,7 +639,7 @@ function renderProgress() {
   rows.forEach(({ s }, i) => { if (!i || (rows[i - 1].s.program || '') !== (s.program || '')) marks.push({ x: new Date(s.date + 'T12:00:00'), label: progLabel(s.program) }); });
   const chartOpts = marks.length > 1 ? { marks } : {};
   const maxPts = rows.map(({ s, e }) => ({ x: new Date(s.date + 'T12:00:00'), y: entryMax(e) })).filter((p) => Number.isFinite(p.y));
-  const volPts = rows.map(({ s, e }) => ({ x: new Date(s.date + 'T12:00:00'), y: entryVolume(e) })).filter((p) => p.y > 0);
+  const volPts = rows.map(({ s, e }) => ({ x: new Date(s.date + 'T12:00:00'), y: entryVolume(e, entryType(s, e)) })).filter((p) => p.y > 0);
   const best = maxPts.length ? Math.max(...maxPts.map((p) => p.y)) : null;
   const lastVol = volPts.length ? volPts[volPts.length - 1].y : null;
 
@@ -632,7 +663,7 @@ function renderProgress() {
     <div class="card"><table class="tbl"><thead><tr><th>Data</th><th>Progr.</th><th>Serie</th><th class="r">Max</th><th class="r">Vol.</th></tr></thead><tbody>
       ${[...rows].reverse().map(({ s, e }) => `<tr><td>${new Date(s.date + 'T12:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit' })}</td>
         <td class="small muted">${esc(progLabel(s.program))}</td>
-        <td class="small">${esc(setsText(e.sets))}</td><td class="r">${fmtKg(Number.isFinite(entryMax(e)) ? entryMax(e) : null)}</td><td class="r">${fmtKg(entryVolume(e) || null)}</td></tr>`).join('')}
+        <td class="small">${esc(setsText(e.sets, entryType(s, e)))}</td><td class="r">${fmtKg(Number.isFinite(entryMax(e)) ? entryMax(e) : null)}</td><td class="r">${fmtKg(entryVolume(e, entryType(s, e)) || null)}</td></tr>`).join('')}
     </tbody></table></div>`;
   $view.querySelector('[data-act=ex]').onchange = (e) => { state.progressEx = e.target.value; renderProgress(); };
   const pp = $view.querySelector('[data-act=pp]');
@@ -652,7 +683,7 @@ function renderHistory() {
     return;
   }
   $view.innerHTML = state.sessions.map((s, i) => {
-    const vol = s.entries.reduce((v, e) => v + entryVolume(e), 0);
+    const vol = s.entries.reduce((v, e) => v + entryVolume(e, entryType(s, e)), 0);
     const open = state.openSession === s.id;
     const head = !i || (state.sessions[i - 1].program || '') !== (s.program || '')
       ? `<div class="grp"><span>${esc(s.program || 'Senza programma')}</span>${s.program === state.program ? '<span class="pill acc">in uso</span>' : ''}</div>` : '';
@@ -697,7 +728,7 @@ function startEdit(s) {
     entries: s.entries.map((e) => ({
       exId: e.exId, name: e.name, prescr: e.prescr, note: e.note || '', combo: entryType(s, e), changed: false, typed: false,
       technique: findItem(s.program, s.workoutId, e.exId)?.technique, notes: findItem(s.program, s.workoutId, e.exId)?.notes,
-      sets: e.sets.map((x) => ({ weight: numText(x.weight), reps: numText(x.reps), note: x.note, ...(x.b ? { b: { weight: numText(x.b.weight), reps: numText(x.b.reps) } } : {}) })),
+      sets: e.sets.map((x) => ({ weight: numText(x.weight), reps: numText(x.reps), note: x.note, ...(x.b ? { b: { weight: numText(x.b.weight), reps: numText(x.b.reps), more: (x.b.more || []).map(numText) } } : {}) })),
     })),
   };
   renderEdit(); window.scrollTo(0, 0);
@@ -719,7 +750,7 @@ function renderEdit() {
       <div><label class="lbl">Durata (min)</label><input class="field" inputmode="numeric" data-h="min" value="${esc(d.min)}" placeholder="–"></div></div></div>
     ${d.entries.map((e, ei) => `<div class="card" data-card="${ei}">
       <div class="ex-head"><div class="ex-name">${esc(e.name)}</div>${e.prescr ? `<span class="pill acc">${esc(e.prescr)}</span>` : ''}</div>
-      ${e.combo === 'pair' ? '<p class="small">Serie doppie, come 15(12): è una superserie o uno stripping?</p>' : '<label class="lbl" style="margin-top:8px">Tipo di esercizio</label>'}
+      ${e.combo === 'pair' ? '<p class="small">Serie doppie, come 15(12): è una superserie, uno stripping o un rest pause?</p>' : '<label class="lbl" style="margin-top:8px">Tipo di esercizio</label>'}
       ${typeSegHTML(ei, e.combo)}
       ${legendHTML(e, e.combo)}
       <div class="sets">${e.sets.map((x, si) => setRowHTML(ei, si, x, e.combo, trash)).join('') || '<p class="muted small">Nessuna serie: salvando, l\'esercizio viene tolto da questa sessione.</p>'}</div>
@@ -734,7 +765,7 @@ function renderEdit() {
     if (t.dataset.h) { d[t.dataset.h] = t.value; return; }
     if (t.dataset.act === 'note') { const e = d.entries[+t.dataset.e]; e.note = t.value; e.changed = true; return; }
     const row = t.closest('.set-row'), e = d.entries[+row.dataset.e], x = e.sets[+row.dataset.s];
-    (t.dataset.p === 'b' ? x.b : x)[t.dataset.f] = t.value; e.changed = true;
+    setField(x, t); e.changed = true;
   };
   $view.onclick = (ev) => {
     const b = ev.target.closest('button[data-act]');
@@ -746,7 +777,7 @@ function renderEdit() {
     const row = b.closest('.set-row'), e = d.entries[+(row || b).dataset.e];
     e.changed = true;
     if (act === 'del-set') e.sets.splice(+row.dataset.s, 1);
-    else if (act === 'add') { const l = e.sets[e.sets.length - 1]; e.sets.push({ weight: l?.weight || '', reps: '', ...(l?.b ? { b: { weight: l.b.weight, reps: '' } } : {}) }); }
+    else if (act === 'add') { const l = e.sets[e.sets.length - 1]; e.sets.push({ weight: l?.weight || '', reps: '', ...(l?.b ? { b: { weight: l.b.weight, reps: '', more: [] } } : {}) }); }
     else if (act === 'type') { e.combo = b.dataset.type; e.typed = true; }
     const y = window.scrollY; renderEdit(); window.scrollTo(0, y);
   };

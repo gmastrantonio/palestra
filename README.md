@@ -93,14 +93,16 @@ Gli esercizi con il bilanciere sono riconosciuti dal nome (panca, squat, stacco,
 Per cambiarlo su un esercizio: **Note ed esecuzione** → *Esercizio con bilanciere*.
 Entrambe le scelte restano salvate ed entrano nel backup (colonne *Bilanciere* e *Peso bilanciere (kg)* del foglio Esercizi).
 
-## Superserie e stripping
+## Superserie, stripping e rest pause
 
 Le ripetizioni scritte come `15(12)` sono serie doppie: 15 è la prima parte, 12 la seconda.
 
 - **Superserie**: due esercizi diversi, righe **A** e **B**. Nei Progressi sono due voci separate.
 - **Stripping** (drop set): stesso esercizio con il peso scalato, righe **1°** e **2°**. Il peso massimo conta solo la prima parte, il volume entrambe.
 
-Ogni parte ha il suo peso, con un solo ✓ per la serie. Il tipo si ricava da nome, tecnica e note del coach ("superserie", "superset", "SS", "stripping", "drop set", oppure "ESERCIZIO + ESERCIZIO"); se ci sono valori come `15(12)` ma il tipo non è chiaro, l'app lo chiede e lo ricorda. Si cambia in **Note ed esecuzione** → *Tipo di esercizio*.
+- **Rest pause**: stesso esercizio e stesso peso; dopo la serie, 10–20 secondi di pausa e altre ripetizioni, di solito 2–3 volte. Le riprese vanno nelle caselle sotto la serie; **⏱** fa ripartire da zero il cronometro Recupero. Nell'Excel è `10(4-3)`: 10, poi 4, poi 3. Contano tutte nel volume.
+
+In superserie e stripping ogni parte ha il suo peso, con un solo ✓ per la serie. Il tipo si ricava da nome, tecnica e note del coach ("superserie", "superset", "SS", "stripping", "drop set", "rest pause", "RP", oppure "ESERCIZIO + ESERCIZIO"); se ci sono valori come `15(12)` ma il tipo non è chiaro, l'app lo chiede e lo ricorda. Si cambia in **Note ed esecuzione** → *Tipo di esercizio*.
 Nell'Excel del coach resta `15(12)`: il peso della seconda parte sta solo nell'app e nel backup. Per lo storico importato è vuoto (e fuori dal volume) finché non lo scrivi.
 
 ## Correggere una sessione
