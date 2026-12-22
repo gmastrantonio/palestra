@@ -110,6 +110,13 @@ Nell'Excel del coach resta `15(12)`: il peso della seconda parte sta solo nell'a
 **Storico** → apri la sessione → **Modifica**: data, settimana, durata, tipo, pesi, ripetizioni, note, serie da aggiungere o togliere.
 Vale anche per le sessioni importate: un nuovo import dello stesso programma non sovrascrive le correzioni, e l'export nell'Excel del coach le riporta (svuotando le celle di esercizi tolti o spostati di settimana).
 
+## Ultima volta e pesi stimati
+
+**Ultima volta** è lo stesso giorno dello stesso programma. Se hai fatto l'esercizio più di recente in un altro giorno, compare sotto, con il nome e la data.
+
+Come vengono lette le ripetizioni annotate nell'Excel: `5x5 82,5kg` = 5 serie da 5 a 82,5; `4x60kg` = 4 ripetizioni a 60. Se la cella finisce con un peso (`1 100kg 4-3 60kg`), ogni peso vale per le ripetizioni scritte prima; altrimenti (`26kg 5 22kg 5-4`) per quelle dopo.
+Se nella cella il peso manca, si usa quello della scheda o della colonna A e appare con **~** (stimato): non conta nei record finché non lo confermi da **Storico → Modifica**.
+
 ## Settimane fatte e da fare
 
 Nell'elenco dei giorni, i pallini mostrano le settimane del programma in uso: verdi quelle fatte, vuoti quelle da fare (es. 2/4 fatte).

@@ -38,23 +38,48 @@ const Excel = (() => {
 
   // Ripetizioni annotate: "10- 10-10", "15(10)- 15(10)-15(8)", "26kg 5 22kg 5-4", "Sdraiato 45kg 12- 10-6"
   // restPause: anche "10+4+3" è una serie sola
+  // Pesi: se la cella finisce con un peso ("5x5 82,5kg", "1 100kg 4-3 60kg") ognuno vale per le serie
+  // scritte prima, altrimenti per quelle dopo ("26kg 5 22kg 5-4"). "5x5" = 5 serie da 5, "4x60kg" = 4 ripetizioni a 60.
+  // Senza peso nella cella si usa defaultWeight e la serie è segnata est (peso stimato).
   function parseLog(text, defaultWeight, restPause = false) {
     const s = clean(text);
     if (!s || !/\d/.test(s)) return null;
-    const sets = [];
-    let weight = defaultWeight;
-    const more = '(\\d+(?:\\s*[-+]\\s*\\d+)*)';
-    const re = new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*kg|(\\d+)(?:\\s*\\(\\s*${more}\\s*\\)${restPause ? '|((?:\\s*\\+\\s*\\d+(?![\\d.,]|\\s*kg))+)' : ''})?`, 'gi');
-    let m;
-    while ((m = re.exec(s))) {
-      if (m[1]) { weight = num(m[1]); continue; }
-      const set = { reps: +m[2], weight: weight ?? null };
-      const b = m[3] || m[4]; // 15(12) o 10(4-3): il secondo peso nel file non c'è
-      if (b) set.b = partB(b, null);
-      sets.push(set);
+    const N = '\\d+(?:[.,]\\d+)?', P = '(?:\\s*\\(\\s*(\\d+(?:\\s*[-+]\\s*\\d+)*)\\s*\\))?';
+    const re = new RegExp([
+      `(\\d+)\\s*(?:[x×@]|con\\b)\\s*(?:(${N})\\s*kg|(\\d+[.,]\\d+))`, // 1-3: ripetizioni x peso
+      `(${N})\\s*kg`, // 4: peso
+      `(\\d+)\\s*[x×]\\s*(\\d+(?:\\s*-\\s*\\d+(?!\\d|[.,]\\d|\\s*(?:[x×(]|kg)))*)${P}`, // 5-7: serie x ripetizioni
+      restPause ? '(\\d+)((?:\\s*\\+\\s*\\d+(?!\\d|[.,]\\d|\\s*kg))+)' : '(\\d+)(?!)()', // 8-9: 10+4+3
+      `(\\d+)${P}`, // 10-11: ripetizioni
+    ].join('|'), 'gi');
+    const tokens = []; // { w } oppure { sets, w? }
+    for (const m of s.matchAll(re)) {
+      const set = (reps, b) => ({ reps: +reps, ...(b ? { b: partB(b, null) } : {}) }); // 15(12): il secondo peso nel file non c'è
+      if (m[1]) tokens.push({ sets: [set(m[1])], w: num(m[2] || m[3]) });
+      else if (m[4]) tokens.push({ w: num(m[4]) });
+      else if (m[5]) {
+        const n = +m[5], list = m[6].match(/\d+/g);
+        if (list.length === 1 && +list[0] > 30) tokens.push({ sets: [set(n)], w: +list[0] }); // "1x100": è un peso
+        else tokens.push({ sets: list.length === n ? list.map((r) => set(r, m[7]))
+          : [...Array(Math.min(n, 30))].map(() => set(list[0], m[7])).concat(list.slice(1).map((r) => set(r))) });
+      } else if (m[8]) tokens.push({ sets: [set(m[8], m[9])] });
+      else tokens.push({ sets: [set(m[10], m[11])] });
     }
-    const words = s.replace(re, ' ').replace(/[-()+,]/g, ' ').replace(/\s+/g, ' ').trim();
-    return { sets, note: words, raw: s };
+    const last = tokens[tokens.length - 1];
+    if (last && !last.sets) tokens.reverse(); // pesi dopo le ripetizioni: si legge dal fondo
+    const post = last && !last.sets;
+    let weight = null;
+    for (const t of tokens) {
+      if (!t.sets) { weight = t.w; continue; }
+      const w = t.w ?? weight;
+      for (const x of t.sets) {
+        x.weight = w ?? defaultWeight ?? null;
+        if (w == null && x.weight != null) x.est = true;
+      }
+    }
+    if (post) tokens.reverse();
+    const words = s.replace(re, ' ').replace(/[-()+,;:]/g, ' ').replace(/(^|\s)[x×](?=\s|$)/gi, ' ').replace(/\s+/g, ' ').trim();
+    return { sets: tokens.flatMap((t) => t.sets || []), note: words, raw: s };
   }
 
   // "PROGRAMMA N°15" -> 15 (null se il nome non contiene un numero)
@@ -260,6 +285,8 @@ const Excel = (() => {
       if (clean(r['Nota serie'])) set.note = clean(r['Nota serie']);
       const r2 = r['Ripetizioni 2'], w2 = r['Peso 2 (kg)'];
       if (/\d/.test(r2 ?? '')) set.b = partB(r2, w2 === '' || w2 == null ? null : num(w2));
+      if (clean(r['Peso stimato'])) set.est = true;
+      if (clean(r['Testo Excel'])) e.raw = clean(r['Testo Excel']);
       e.sets.push(set);
     }
     for (const s of smap.values()) {
@@ -339,10 +366,11 @@ const Excel = (() => {
           'Peso (kg)': st.weight ?? '', Tipo: Combo.LABELS[e.combo] || '', 'Ripetizioni 2': st.b ? (st.b.more?.length ? Combo.reps(st.b).join('-') : st.b.reps) : '', 'Peso 2 (kg)': st.b?.weight ?? '', 'Nota serie': st.note || '', 'Nota esercizio': e.note || '',
           'Nota sessione': s.note || '', 'Durata (min)': s.durationSec != null ? Math.round(s.durationSec / 6) / 10 : s.durationMin ?? '',
           'ID sessione': s.id, 'Origine Excel': s.src ? JSON.stringify(s.src) : '',
+          'Peso stimato': st.est ? 'sì' : '', 'Testo Excel': e.raw || '',
         }));
       }
     }
-    add('Storico', hist, ['Data', 'Programma', 'Scheda', 'Settimana', 'Esercizio', 'Prescrizione', 'Serie', 'Ripetizioni', 'Peso (kg)', 'Tipo', 'Ripetizioni 2', 'Peso 2 (kg)', 'Nota serie', 'Nota esercizio', 'Nota sessione', 'Durata (min)', 'ID sessione', 'Origine Excel']);
+    add('Storico', hist, ['Data', 'Programma', 'Scheda', 'Settimana', 'Esercizio', 'Prescrizione', 'Serie', 'Ripetizioni', 'Peso (kg)', 'Tipo', 'Ripetizioni 2', 'Peso 2 (kg)', 'Nota serie', 'Nota esercizio', 'Nota sessione', 'Durata (min)', 'ID sessione', 'Origine Excel', 'Peso stimato', 'Testo Excel']);
     // file originali del coach (per poter riesportare dopo un ripristino): base64 in pezzi da 30.000 caratteri
     const files = [];
     for (const p of programs) {

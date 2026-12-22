@@ -250,3 +250,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 /* iPhone: il campo data altrimenti esce dal bordo e allarga la pagina */
 input[type=date].field { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; }
 input[type=date].field::-webkit-date-and-time-value { text-align: left; }
+
+/* peso stimato (importato, non scritto nella cella) */
+.set-row .unit.est input { font-style: italic; color: var(--muted); }
+.set-row .unit.est::before { content: '~'; position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.est-note { margin: 10px 0 6px; }
