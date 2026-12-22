@@ -245,7 +245,7 @@ function renderPreStart() {
       const last = lastEntry(it.exId);
       return `<div style="padding:6px 0"><b>${esc(it.name)}</b>
         <div class="small"><span class="pill acc">${esc(it.weeks[p.week - 1] || '—')}</span>
-        ${last ? `<span class="muted"> ultima: ${esc(setsText(last.entry.sets, entryType(last.session, last.entry)))}</span>` : ''}</div></div>`;
+        ${last ? `<div class="muted" style="margin-top:4px">Ultima volta (${shortDate(last.session.date)}): ${esc(setsText(last.entry.sets, entryType(last.session, last.entry)))}</div>` : ''}</div></div>`;
     }).join('')}</div>
     <div style="height:14px"></div>
     <button class="btn primary block" data-act="start">Inizia allenamento</button>`;
@@ -253,6 +253,14 @@ function renderPreStart() {
   $view.querySelector('[data-act=date]').onchange = (e) => (p.date = e.target.value || todayISO());
   $view.querySelectorAll('[data-week]').forEach((b) => (b.onclick = () => { p.week = +b.dataset.week; render(); }));
   $view.querySelector('[data-act=start]').onclick = () => startSession(w, p.week, p.date);
+}
+
+// Ripetizioni messe da ✓ se non scrivi niente: quelle dell'ultima volta se rientrano
+// nell'obiettivo del coach, altrimenti l'obiettivo (il minimo, se è un intervallo)
+function autoReps(ls, target) {
+  const [lo, hi = lo] = (target.match(/\d+/g) || []).map(Number);
+  if (lo == null) return ls ? String(ls.reps) : '';
+  return String(ls && ls.reps >= lo && ls.reps <= hi ? ls.reps : lo);
 }
 
 // seconda parte di una serie nella bozza; con ✓ si compila solo se c'è un valore dell'ultima volta o del coach
@@ -276,9 +284,9 @@ async function startSession(w, week, date) {
     const combo = itemType(it, state.program);
     const sets = Array.from({ length: n }, (_, i) => {
       const ls = lastSets[i] || lastSets[lastSets.length - 1];
-      const wt = ls?.weight ?? pr.weight ?? it.refWeight;
+      const wt = pr.weight ?? ls?.weight ?? it.refWeight; // il peso scritto dal coach per la settimana vince sull'ultima volta
       // ph = segnaposto mostrato; auto = numero usato se si preme ✓ senza scrivere
-      const auto = ls ? String(ls.reps) : (target.match(/^\d+/) || [''])[0];
+      const auto = autoReps(ls, target);
       return { weight: wt != null ? String(wt).replace('.', ',') : '', reps: '', ph: target || auto, auto, done: false,
         ...(Combo.isDouble(combo) ? { b: draftB(ls, targetB) } : {}) };
     });

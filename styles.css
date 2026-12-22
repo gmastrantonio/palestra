@@ -246,3 +246,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .set-row .minis input { min-height: 46px; font-size: 18px; }
 .parts.rp { grid-template-columns: 32px 1fr 1fr !important; }
 .rp-btn { min-height: 46px; padding: 0; border: 0; background: none; font-size: 20px; }
+
+/* iPhone: il campo data altrimenti esce dal bordo e allarga la pagina */
+input[type=date].field { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; }
+input[type=date].field::-webkit-date-and-time-value { text-align: left; }
