@@ -988,7 +988,18 @@ function renderData() {
   $view.querySelector('[data-act=export]').onclick = exportBackup;
   $view.querySelector('[data-act=gym]').onclick = () => openGym(() => { const y = window.scrollY; renderData(); window.scrollTo(0, y); });
   $view.querySelector('[data-act=wipe]').onclick = wipeAll;
-  $view.querySelectorAll('[data-use]').forEach((b) => (b.onclick = () => useProgram(b.dataset.use)));
+  $view.querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => {
+    state.progsOpen = false; state.progOpen = null;
+    await useProgram(b.dataset.use); window.scrollTo(0, 0);
+  }));
+  const redraw = () => { const y = window.scrollY; renderData(); window.scrollTo(0, y); };
+  const moreBtn = $view.querySelector('[data-more]');
+  if (moreBtn) moreBtn.onclick = () => { state.progsOpen = !state.progsOpen; state.progOpen = null; redraw(); $view.querySelector('[data-more]').focus(); };
+  $view.querySelectorAll('[data-prog-open]').forEach((b) => (b.onclick = () => {
+    const id = b.dataset.progOpen;
+    state.progOpen = state.progOpen === id ? null : id; redraw();
+    [...$view.querySelectorAll('[data-prog-open]')].find((x) => x.dataset.progOpen === id).focus();
+  }));
   $view.querySelectorAll('[data-coach]').forEach((b) => (b.onclick = () => exportCoach(b.dataset.coach)));
   $view.querySelectorAll('[data-delprog]').forEach((b) => (b.onclick = () => deleteProgram(b.dataset.delprog)));
   if (p) {
@@ -1015,25 +1026,42 @@ function programsHTML() {
   if (!state.programs.length) {
     return '<div class="card"><p class="muted small">Nessun programma caricato: importa l\'Excel del coach qui sotto.</p></div>';
   }
-  const rows = [...state.programs].reverse().map((p) => {
-    const on = p.id === state.program;
+  const info = (p) => {
     const ses = state.sessions.filter((s) => s.program === p.id);
     const dates = ses.map((s) => s.date).sort();
     const when = dates.length ? `${fmtShort(dates[0])} → ${fmtShort(dates[dates.length - 1])}` : p.week1 ? `dal ${fmtShort(p.week1)}` : '';
+    return { ses, when };
+  };
+  const actions = (p) => {
     const cells = coachCells(p);
-    return `<div class="prog${on ? ' on' : ''}">
-      <div class="row"><div class="prog-n">${esc(progLabel(p))}</div>
-        <div class="grow"><b>${esc(p.name)}</b>${on ? ' <span class="pill acc">in uso</span>' : ''}
-        <div class="muted small">${p.workouts.length} schede · ${ses.length} sessioni${when ? ' · ' + when : ''}</div></div></div>
-      <div class="row wrap">
-        ${on ? '' : `<button class="btn sm" data-use="${esc(p.id)}">Usa questo</button>`}
+    return `<div class="row wrap">
+        ${p.id === state.program ? '' : `<button class="btn sm primary" data-use="${esc(p.id)}">Usa questo</button>`}
         ${p.coach ? `<button class="btn sm" data-coach="${esc(p.id)}" ${cells.length ? '' : 'disabled'}>Excel coach${cells.length ? ` (${cells.length})` : ''}</button>` : ''}
         <button class="btn sm danger" data-delprog="${esc(p.id)}">Elimina</button>
-      </div></div>`;
-  }).join('');
-  return `<div class="card">${rows}
-    <p class="muted small" style="margin-top:10px"><b>Excel coach</b>: riscrive le ripetizioni registrate nell'app nello stesso file del coach,
-    nella colonna della settimana (1 = K, 2 = L, 3 = M, 4 = N). Il numero tra parentesi indica le celle da scrivere.</p></div>`;
+      </div>`;
+  };
+  const cur = activeProgram();
+  const { ses, when } = info(cur);
+  const others = [...state.programs].reverse().filter((p) => p !== cur);
+  const nums = others.map((p) => p.number);
+  const range = nums.length > 1 && nums.every((n) => n != null) ? `dal N°${Math.min(...nums)} al N°${Math.max(...nums)}` : others.map((p) => progLabel(p)).join(' · ');
+  const chev = svgIcon('M7 10l5 5 5-5');
+  // gli altri programmi: elenco chiuso; dentro, ogni riga si apre con i suoi pulsanti (uno alla volta)
+  const more = !others.length ? '' : `<div class="card more">
+    <button class="more-h" data-more aria-expanded="${!!state.progsOpen}"><span class="grow"><b>Altri programmi (${others.length})</b><span class="muted small">${esc(range)}</span></span>${chev}</button>
+    ${!state.progsOpen ? '' : others.map((p) => {
+      const open = state.progOpen === p.id, x = info(p);
+      return `<div class="more-p"><button class="more-h" data-prog-open="${esc(p.id)}" aria-expanded="${open}"><span class="prog-n">${esc(progLabel(p))}</span>
+        <span class="grow"><span>${x.when || 'Senza sessioni'}</span><span class="muted small">${p.workouts.length} schede · ${x.ses.length} sessioni</span></span>${chev}</button>
+        ${open ? `<div class="more-b"><p class="small muted">${esc(p.name)}</p>${actions(p)}</div>` : ''}</div>`;
+    }).join('')}</div>`;
+  return `<div class="card"><div class="prog on">
+      <div class="row"><div class="prog-n">${esc(progLabel(cur))}</div>
+        <div class="grow"><b>${esc(cur.name)}</b> <span class="pill acc">in uso</span>
+        <div class="muted small">${cur.workouts.length} schede · ${ses.length} sessioni${when ? ' · ' + when : ''}</div></div></div>
+      ${actions(cur)}</div>
+    <p class="muted small" style="margin:10px 0 0"><b>Excel coach</b>: riscrive le ripetizioni registrate nell'app nello stesso file del coach,
+    nella colonna della settimana (1 = K, 2 = L, 3 = M, 4 = N). Il numero tra parentesi indica le celle da scrivere.</p></div>${more}`;
 }
 
 // Lunedì della settimana 1 di ogni programma da importare. Punti fermi: programmi già caricati con una data

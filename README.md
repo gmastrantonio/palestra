@@ -132,7 +132,7 @@ tocca **Seleziona** in alto a destra, scegli i file e poi **Apri**. Prima dell'i
 con la data di inizio di ognuno; i file che non si leggono vengono indicati e saltati. Il numero viene letto dal nome del file ("PROGRAMMA N°15" → 15)
 e decide l'ordine, dal più vecchio al più recente.
 
-- **Programma in uso**: lo scegli in **Dati → Programmi → Usa questo** oppure dal menu in cima ad **Allena**.
+- **Programma in uso**: in **Dati → Programmi** è l'unico in vista; gli altri sono sotto **Altri programmi**: tocca un programma per aprirlo, poi **Usa questo**. Si cambia anche toccando il nome del programma in cima ad **Allena**.
   Importando un programma più vecchio di quello in uso, l'app non cambia programma (puoi deciderlo con la spunta).
 - **Date**: per le ripetizioni già annotate serve il lunedì della settimana 1 di ogni programma. L'app le stima
   in catena (N°14 = 4 settimane prima del N°15, N°13 = 4 prima del N°14, …); il più recente parte dalle settimane già
