@@ -138,7 +138,12 @@ e decide l'ordine, dal più vecchio al più recente.
   in catena (N°14 = 4 settimane prima del N°15, N°13 = 4 prima del N°14, …); il più recente parte dalle settimane già
   annotate. Controllale, soprattutto se ci sono state pause: se ne correggi una, le altre stimate si aggiornano.
 - **Progressi**: i grafici uniscono tutti i programmi in ordine di data, con una linea tratteggiata dove inizia ognuno;
-  il menu *Programma* mostra un programma solo. Lo **Storico** è diviso per programma.
+  il menu *Programma* mostra un programma solo. Lo **Storico** mostra le sessioni del programma in uso; le altre sono sotto **Altri programmi**, divise per programma.
 - Gli esercizi sono riconosciuti per nome: se il coach scrive un nome in modo diverso, risulta un esercizio nuovo.
 - **Elimina** toglie un programma (schede e file); poi chiede se eliminare anche le sue sessioni o tenerle nello storico.
 - Il backup contiene tutti i programmi, compresi i file originali del coach.
+
+## Aggiornamenti dell'app
+
+L'app cerca una versione nuova all'avvio e quando torna in primo piano, poi si ricarica da sola (mai con un allenamento, una modifica o un import aperti).
+In fondo a **Dati** c'è il numero di versione. A ogni pubblicazione vanno aumentati insieme `CACHE` in `sw.js` e `VERSION` in `js/app.js`.

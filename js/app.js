@@ -20,6 +20,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const fmtDate = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
 const toNum = (s) => { const n = parseFloat(String(s).replace(',', '.')); return Number.isFinite(n) ? n : null; };
+const VERSION = 20; // come CACHE in sw.js
 const fmtKg = (n) => (n == null ? '–' : (Math.round(n * 100) / 100).toLocaleString('it-IT'));
 const byDateDesc = (a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id));
 
@@ -728,6 +729,7 @@ async function finishSession() {
   }
   state.draft = null; await DB.delMeta('draft');
   state.openSession = d.id;
+  if (d.program !== state.program) { state.histOpen = true; state.histProg = d.program || ''; } // programma cambiato durante l'allenamento
   go(entries.length ? 'history' : 'train');
 }
 
@@ -816,12 +818,10 @@ function renderHistory() {
     $view.innerHTML = `<div class="empty"><div class="big">${tabIcon('history')}</div><p>Nessun allenamento registrato.</p></div>`;
     return;
   }
-  $view.innerHTML = state.sessions.map((s, i) => {
+  const sessHTML = (s) => {
     const vol = s.entries.reduce((v, e) => v + entryVolume(e, entryType(s, e)), 0);
     const open = state.openSession === s.id;
-    const head = !i || (state.sessions[i - 1].program || '') !== (s.program || '')
-      ? `<div class="grp"><span>${esc(s.program || 'Senza programma')}</span>${s.program === state.program ? '<span class="pill acc">in uso</span>' : ''}</div>` : '';
-    return `${head}<div class="card">
+    return `<div class="card">
       <button class="sess-sum" data-open="${esc(s.id)}">
         <div><b>${esc(s.workoutName)}</b>${s.week ? ` <span class="muted">· sett. ${s.week}</span>` : ''}
           <div class="muted small">${fmtDate(s.date)}${sessionSec(s) ? ` · ⏱ ${fmtDur(sessionSec(s))}` : ''} · ${s.entries.length} ${s.entries.length === 1 ? 'esercizio' : 'esercizi'}${vol ? ` · ${fmtKg(vol)} kg vol.` : ''}${s.imported ? (s.src ? ' · da Excel, modificata' : ' · da Excel') : ''}</div></div>
@@ -834,8 +834,38 @@ function renderHistory() {
         <button class="btn sm danger" data-del="${esc(s.id)}">Elimina sessione</button></div>
       </div>` : ''}
     </div>`;
-  }).join('');
+  };
+  // in vista le sessioni del programma in uso; le altre in un elenco richiudibile, un programma alla volta
+  const groups = new Map();
+  for (const s of state.sessions) { const k = s.program || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(s); }
+  const cur = groups.get(state.program) || [];
+  groups.delete(state.program);
+  const tot = [...groups.values()].reduce((n, l) => n + l.length, 0);
+  const nSess = (n) => `${n} ${n === 1 ? 'sessione' : 'sessioni'}`;
+  const chev = svgIcon('M7 10l5 5 5-5');
+  const more = !groups.size ? '' : `<div class="card more hist-more">
+    <button class="more-h" data-hmore aria-expanded="${!!state.histOpen}"><span class="grow"><b>Altri programmi (${groups.size})</b><span class="muted small">${nSess(tot)}</span></span>${chev}</button>
+    ${!state.histOpen ? '' : [...groups].map(([k, l]) => {
+      const open = state.histProg === k;
+      return `<div class="more-p"><button class="more-h" data-hprog="${esc(k)}" aria-expanded="${open}"><span class="prog-n">${k ? esc(progLabel(k)) : '–'}</span>
+        <span class="grow"><span>${fmtShort(l[l.length - 1].date)} → ${fmtShort(l[0].date)}</span><span class="muted small">${k ? '' : 'Senza programma · '}${nSess(l.length)}</span></span>${chev}</button>
+        ${open ? `<div class="hist-b">${l.map(sessHTML).join('')}</div>` : ''}</div>`;
+    }).join('')}</div>`;
+  $view.innerHTML = `${state.program ? `<div class="grp"><span>${esc(state.program)}</span><span class="pill acc">in uso</span></div>
+    ${cur.map(sessHTML).join('') || '<div class="card"><p class="muted small" style="margin:0">Ancora nessun allenamento con questo programma.</p></div>'}` : ''}${more}`;
   $view.onclick = async (ev) => {
+    const hm = ev.target.closest('[data-hmore]'), hp = ev.target.closest('[data-hprog]');
+    if (hm || hp) {
+      if (hm) { state.histOpen = !state.histOpen; state.histProg = null; }
+      else state.histProg = state.histProg === hp.dataset.hprog ? null : hp.dataset.hprog;
+      const y = window.scrollY; renderHistory(); window.scrollTo(0, y);
+      // la riga toccata resta in vista anche se sopra si è chiuso un elenco lungo
+      const b = hm ? $view.querySelector('[data-hmore]') : [...$view.querySelectorAll('[data-hprog]')].find((x) => x.dataset.hprog === hp.dataset.hprog);
+      b.focus({ preventScroll: true });
+      const top = b.getBoundingClientRect().top, min = document.querySelector('.topbar').offsetHeight;
+      if (top < min) window.scrollBy(0, top - min - 8);
+      return;
+    }
     const o = ev.target.closest('[data-open]');
     const del = ev.target.closest('[data-del]');
     const ed = ev.target.closest('[data-edit]');
@@ -844,7 +874,7 @@ function renderHistory() {
       if (!confirm('Eliminare definitivamente questa sessione?')) return;
       await DB.del('sessions', del.dataset.del);
       state.sessions = state.sessions.filter((s) => s.id !== del.dataset.del);
-      toast('Sessione eliminata'); renderHistory();
+      toast('Sessione eliminata'); const y = window.scrollY; renderHistory(); window.scrollTo(0, y);
     } else if (o) {
       state.openSession = state.openSession === o.dataset.open ? null : o.dataset.open;
       renderHistory();
@@ -982,7 +1012,7 @@ function renderData() {
 
     <h2>Zona pericolosa</h2>
     <div class="card"><button class="btn danger block" data-act="wipe">Cancella tutti i dati</button></div>
-    <p class="muted small" style="text-align:center;margin-top:18px">Palestra PWA · dati salvati in locale (IndexedDB)</p>`;
+    <p class="muted small" style="text-align:center;margin-top:18px">Palestra · versione ${VERSION} · dati salvati in locale (IndexedDB)</p>`;
 
   $view.querySelector('[data-act=file]').onchange = onFile;
   $view.querySelector('[data-act=export]').onclick = exportBackup;
@@ -1021,6 +1051,21 @@ function renderData() {
 
 const coachCells = (p) => (p.coach ? Coach.plan({ ...p.coach, program: p.id }, p.workouts, state.sessions) : []);
 const fmtShort = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit' });
+
+// Aggiornamenti: cerca una versione nuova all'avvio e quando l'app torna in primo piano;
+// quando è pronta ricarica da sola, ma mai con un allenamento, una modifica o un import aperti.
+function setupUpdates() {
+  const sw = navigator.serviceWorker;
+  let ready = false;
+  const hadOld = !!sw.controller; // alla prima installazione non c'è niente da ricaricare
+  const apply = () => { if (ready && !state.draft && !state.edit && !state.pending && document.getElementById('sheet').hidden) { ready = false; location.reload(); } };
+  sw.addEventListener('controllerchange', () => { ready = hadOld; apply(); });
+  sw.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') { apply(); reg.update().catch(() => {}); }
+    });
+  }).catch(console.error);
+}
 
 function programsHTML() {
   if (!state.programs.length) {
@@ -1317,5 +1362,5 @@ async function showPersist() {
   await DB.open();
   await loadAll();
   render();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.error);
+  if ('serviceWorker' in navigator) setupUpdates();
 })();

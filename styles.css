@@ -316,3 +316,9 @@ input[type=date].field::-webkit-date-and-time-value { text-align: left; }
 .more-p { border-top: 1px solid var(--line); }
 .more-b { padding: 0 14px 14px; }
 .more-b p { margin: 0 0 10px; }
+
+/* Storico: sessioni degli altri programmi */
+.hist-more { margin-top: 24px !important; }
+.hist-b { padding: 0 10px 10px; }
+.hist-b .card { background: var(--bg); }
+.hist-b .card + .card { margin-top: 8px; }

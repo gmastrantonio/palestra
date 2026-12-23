@@ -1,7 +1,8 @@
 // Service worker: l'app funziona offline.
+// A ogni pubblicazione aumentare CACHE qui e VERSION in js/app.js (stesso numero).
 // Strategia "stale-while-revalidate": risponde subito dalla cache e, se c'è rete,
 // aggiorna la cache in background (al successivo avvio vedi la versione nuova).
-const CACHE = 'palestra-v19';
+const CACHE = 'palestra-v20';
 const ASSETS = [
   './',
   './index.html',
@@ -23,7 +24,10 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) =>
+    // 'reload': GitHub Pages lascia i file 10 minuti nella cache del browser; senza, la versione nuova
+    // si installerebbe con i file vecchi
+    c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -44,7 +48,7 @@ self.addEventListener('fetch', (e) => {
     caches.open(CACHE).then(async (cache) => {
       const key = req.mode === 'navigate' ? './index.html' : req;
       const cached = await cache.match(key, { ignoreSearch: true });
-      const network = fetch(req)
+      const network = fetch(req.mode === 'navigate' ? req.url : req, { cache: 'no-cache' })
         .then((res) => { if (res.ok) cache.put(key, res.clone()); return res; })
         .catch(() => cached);
       return cached || network;
