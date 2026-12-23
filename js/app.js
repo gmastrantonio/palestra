@@ -114,7 +114,7 @@ function lastEntries(exId, w, excludeId) {
 }
 function lastHTML(exId, w, excludeId) {
   const { own, other } = lastEntries(exId, w, excludeId);
-  const sets = (l) => `<b>${esc(setsText(l.entry.sets, entryType(l.session, l.entry)))}</b>`;
+  const sets = (l) => `<b>${esc(shortSets(l.entry.sets, entryType(l.session, l.entry)))}</b>`;
   const where = (l) => `${l.session.program !== w.program ? progLabel(l.session.program) + ' ' : ''}${l.session.workoutName} (${shortDate(l.session.date)})`;
   if (!own && !other) return '<div class="last">Prima volta per questo esercizio</div>';
   const est = [own, other].some((l) => l?.entry.sets.some((s) => s.est));
@@ -130,6 +130,13 @@ function setsText(sets, type) {
     return `A ${sets.map(setText).join(' · ')} — B ${sets.map((s) => (s.b ? setText({ ...s.b, reps: Combo.reps(s.b).join('-') }) : '–')).join(' · ')}`;
   }
   return sets.map((s) => setText(s) + (s.b ? ' → ' + setText(s.b) + (s.b.more || []).map((r) => ' → ' + r).join('') : '')).join(' · ');
+}
+
+// serie tutte uguali: "5×5 a 82,5 kg" invece di ripeterle
+function shortSets(sets, type) {
+  const [a] = sets;
+  if (sets.length < 2 || sets.some((s) => s.b || s.reps !== a.reps || s.weight !== a.weight || !s.est !== !a.est)) return setsText(sets, type);
+  return `${sets.length}×${a.reps}${a.weight != null ? ` a ${a.est ? '~' : ''}${fmtKg(a.weight)} kg` : ''}`;
 }
 
 // ---------- superserie e stripping ----------
@@ -184,6 +191,16 @@ function suggestWeek(w) {
   return next > nWeeks(w) ? 1 : next;
 }
 
+// Prossimo allenamento: il giorno rimasto più indietro (a parità, il primo della scheda); null se è tutto fatto
+function nextUp() {
+  let best = null;
+  for (const w of state.workouts) {
+    const week = Math.max(0, ...weeksDone(w).keys()) + 1;
+    if (week <= nWeeks(w) && (!best || week < best.week)) best = { w, week };
+  }
+  return best;
+}
+
 // settimane già fatte di una scheda nel programma in uso: settimana -> sessione più recente
 function weeksDone(w) {
   const m = new Map();
@@ -198,10 +215,10 @@ const shortDate = (iso) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
 
 // ---------- navigazione ----------
 const TITLES = { train: 'Allenamento', progress: 'Progressi', history: 'Storico', data: 'Dati' };
+const tabIcon = (tab) => document.querySelector(`.tabbar [data-tab=${tab}] .ico`).innerHTML;
 function go(tab) {
   state.tab = tab;
   document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  document.getElementById('title').textContent = TITLES[tab];
   render();
   window.scrollTo(0, 0);
 }
@@ -212,36 +229,52 @@ document.querySelector('.tabbar').addEventListener('click', (e) => {
 
 function render() {
   $view.onclick = null; $view.oninput = null;
+  document.getElementById('title').textContent = state.tab === 'train' && state.draft ? state.draft.workoutName : TITLES[state.tab];
   topClock();
+  progPicker();
   ({ train: renderTrain, progress: renderProgress, history: renderHistory, data: renderData })[state.tab]();
+}
+
+// nome del programma in alto: nella schermata iniziale si tocca per cambiarlo
+function progPicker() {
+  const box = document.getElementById('progPick'), sel = box.querySelector('select');
+  const on = state.tab === 'train' && !state.preStart && state.programs.length > 1;
+  box.classList.toggle('on', on); sel.disabled = !on;
+  sel.innerHTML = [...state.programs].reverse().map((p) =>
+    `<option value="${esc(p.id)}" ${p.id === state.program ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  sel.onchange = () => useProgram(sel.value);
 }
 
 // ---------- ALLENA ----------
 function renderTrain() {
   if (state.draft) return renderSession();
   if (!state.workouts.length) {
-    $view.innerHTML = `<div class="empty"><div class="big">🏋️</div><p>Nessuna scheda caricata.</p>
+    $view.innerHTML = `<div class="empty"><div class="big">${tabIcon('train')}</div><p>Nessuna scheda caricata.</p>
       <button class="btn primary" data-act="to-data">Importa il programma Excel</button></div>`;
     $view.querySelector('[data-act]').onclick = () => go('data');
     return;
   }
   if (state.preStart) return renderPreStart();
-  const picker = state.programs.length > 1 ? `<label class="lbl">Programma</label>
-    <select class="field" data-act="prog">${[...state.programs].reverse().map((p) =>
-      `<option value="${esc(p.id)}" ${p.id === state.program ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
-    <div style="height:14px"></div>` : '';
-  $view.innerHTML = `${picker}<p class="muted small">Scegli la scheda di oggi</p><div class="big-list">${state.workouts.map((w) => {
+  const next = nextUp();
+  const LIM = 7;
+  const nItems = (w) => `${w.items.length} ${w.items.length === 1 ? 'esercizio' : 'esercizi'}`;
+  const hero = next ? `<section class="hero">
+      <div class="k">Il prossimo · settimana ${next.week}</div><div class="t">${esc(next.w.name)}</div>
+      <ul>${next.w.items.slice(0, LIM).map((it) => `<li><span>${esc(it.name.charAt(0) + it.name.slice(1).toLowerCase())}</span> <b>${esc(it.weeks[next.week - 1] || '')}</b></li>`).join('')}
+        ${next.w.items.length > LIM ? `<li><span>e altri ${next.w.items.length - LIM}</span></li>` : ''}</ul>
+      <button class="go" data-act="go-next">Inizia</button></section>`
+    : `<section class="card"><h3>Programma completato</h3><p class="muted small" style="margin:6px 0 0">Hai fatto tutte le settimane. Puoi rifare un giorno dall'elenco, oppure importare il nuovo programma da Dati.</p></section>`;
+  $view.innerHTML = `${hero}<h2 class="lst-h">Tutti i giorni</h2><div class="lst">${state.workouts.map((w) => {
     const last = state.sessions.find((s) => s.workoutName === w.name);
     const done = weeksDone(w), n = nWeeks(w);
-    const dots = Array.from({ length: n }, (_, k) => `<i class="${done.has(k + 1) ? 'ok' : ''}" title="Sett. ${k + 1}"></i>`).join('');
+    const dots = Array.from({ length: n }, (_, k) => `<i class="${done.has(k + 1) ? 'ok' : ''}"></i>`).join('');
     return `<button class="big-choice" data-w="${esc(w.id)}">
-      <div><div class="name">${esc(w.name)}</div>
-      <div class="wk-dots">${dots}<span class="muted small">${[...done.keys()].filter((k) => k <= n).length}/${n} fatte</span></div>
-      <div class="muted small">${w.items.length} esercizi · prossima: sett. ${suggestWeek(w)}${last ? ' · ultima ' + fmtDate(last.date) : ''}</div></div>
-      <span class="chev">›</span></button>`;
+      <span class="grow"><span class="name">${esc(w.name)}</span>
+        <span class="muted small">${nItems(w)}${last ? ' · ultima ' + shortDate(last.date) : ''}</span></span>
+      <span class="wk-dots" role="img" aria-label="${[...done.keys()].filter((k) => k <= n).length} settimane fatte su ${n}">${dots}</span></button>`;
   }).join('')}</div>`;
-  const sel = $view.querySelector('[data-act=prog]');
-  if (sel) sel.onchange = () => useProgram(sel.value);
+  const goBtn = $view.querySelector('[data-act=go-next]');
+  if (goBtn) goBtn.onclick = () => startSession(next.w, next.week, todayISO());
   $view.querySelectorAll('[data-w]').forEach((b) => (b.onclick = () => {
     const w = state.workouts.find((x) => x.id === b.dataset.w);
     state.preStart = { workoutId: w.id, week: suggestWeek(w), date: todayISO() };
@@ -342,11 +375,12 @@ function fmtDur(sec) {
 }
 const sessionSec = (s) => s.durationSec ?? (s.durationMin != null ? s.durationMin * 60 : null);
 
+const svgIcon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 function timersHTML(d) {
   const t = d.rest, running = !!t.since, ms = timerMs(t);
   return `<div class="tbox grow"><div class="tl">Recupero</div><div class="tv rest${running ? ' on' : ''}" data-clock="rest">${fmtClock(ms)}</div></div>
-    <button class="btn sm ${running ? '' : 'primary'}" data-act="t-toggle" aria-label="${running ? 'Pausa' : 'Avvia'} recupero">${running ? '⏸' : '▶'}</button>
-    <button class="btn sm" data-act="t-reset" aria-label="Azzera recupero" ${ms || running ? '' : 'disabled'}>↺</button>`;
+    <button class="btn sm ${running ? '' : 'primary'}" data-act="t-toggle" aria-label="${running ? 'Pausa' : 'Avvia'} recupero">${running ? svgIcon('M9 6v12M15 6v12') : svgIcon('M8 5.5v13l10-6.5z')}</button>
+    <button class="btn sm" data-act="t-reset" aria-label="Azzera recupero" ${ms || running ? '' : 'disabled'}>${svgIcon('M4.5 12a7.5 7.5 0 1 0 2.5-5.6M4.5 4v4.5H9')}</button>`;
 }
 function refreshTimers(d) {
   const box = $view.querySelector('[data-timer-box]');
@@ -356,7 +390,7 @@ function refreshTimers(d) {
 function topClock() {
   const d = state.draft, el = document.getElementById('topClock');
   el.hidden = !d;
-  document.getElementById('programName').hidden = !!d;
+  document.getElementById('progPick').hidden = !!d;
   if (d) el.querySelector('.tv').textContent = fmtClock(Date.now() - d.startedAt);
 }
 setInterval(() => {
@@ -376,7 +410,7 @@ async function setBarbell(e, on) {
   await DB.put('exercises', ex);
   const card = $view.querySelector(`[data-card="${state.draft.entries.indexOf(e)}"] .ex-head`);
   const btn = card.querySelector('[data-act=plates]');
-  if (on && !btn) card.querySelector('.ex-name').insertAdjacentHTML('afterend', `<button class="btn sm info-btn" data-act="plates" data-e="${state.draft.entries.indexOf(e)}" aria-label="Dischi da caricare">ⓘ Dischi</button>`);
+  if (on && !btn) card.querySelector('.ex-name').insertAdjacentHTML('afterend', `<button class="btn sm info-btn" data-act="plates" data-e="${state.draft.entries.indexOf(e)}" aria-label="Dischi da caricare">Dischi</button>`);
   if (!on && btn) btn.remove();
 }
 
@@ -474,7 +508,7 @@ function setRowHTML(ei, si, s, type, btn = DONE_BTN) {
     s.b ||= { weight: '', reps: '' }; s.b.more ||= [];
     return `<div class="set-row dbl ${s.done ? 'done' : ''}" data-e="${ei}" data-s="${si}"><div class="n">${si + 1}</div>
       <div class="parts rp"><span></span>${inputsHTML(s, 'a')}${btn === DONE_BTN
-        ? '<button class="rp-btn" data-act="rp-pause" aria-label="Fai partire la pausa">⏱</button>' : '<b class="tag b">+</b>'}${minisHTML(s.b)}</div>${btn}</div>`;
+        ? `<button class="rp-btn" data-act="rp-pause" aria-label="Fai partire la pausa">${svgIcon('M12 8.5V13l2.5 2M9.5 2.5h5M12 5.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 0 0 0-15')}</button>` : '<b class="tag b">+</b>'}${minisHTML(s.b)}</div>${btn}</div>`;
   }
   if (Combo.isDouble(type)) {
     const [a, b] = type === 'super' ? ['A', 'B'] : ['1°', '2°'];
@@ -488,19 +522,31 @@ function setRowHTML(ei, si, s, type, btn = DONE_BTN) {
   </div>`;
 }
 
+// Evidenzia la serie da fare: la prima non fatta dell'esercizio in corso (d.cur, l'ultimo toccato)
+// o, se è finito, del successivo con serie ancora da fare
+function markNow(d) {
+  const left = d.entries.map((e) => e.sets.some((s) => !s.done));
+  const cur = d.entries.length ? (d.cur ?? 0) % d.entries.length : 0;
+  let now = left.indexOf(true, cur);
+  if (now < 0) now = left.indexOf(true);
+  $view.querySelectorAll('.set-row.now').forEach((r) => r.classList.remove('now'));
+  if (now >= 0) $view.querySelector(`.set-row[data-e="${now}"][data-s="${d.entries[now].sets.findIndex((s) => !s.done)}"]`)?.classList.add('now');
+  $view.querySelectorAll('.prow i').forEach((x, i) => { x.className = !left[i] ? 'ok' : i === now ? 'on' : ''; });
+  $view.querySelector('[data-pos]').textContent = now >= 0 ? `Esercizio ${now + 1} di ${d.entries.length}` : 'Tutte le serie fatte';
+}
+
 function renderSession() {
   const d = state.draft;
   d.rest ||= { acc: 0, since: null }; // bozze iniziate prima del cronometro di recupero
   const ex = state.exercises;
   $view.innerHTML = `
-    <div class="card"><div class="row"><div class="grow"><h3>${esc(d.workoutName)} · Settimana ${d.week}</h3>
-      <div class="muted small">${fmtDate(d.date)}</div></div><span class="pill acc">in corso</span></div></div>
+    <div class="row muted small sess-top"><span class="grow">Settimana ${d.week} · ${fmtDate(d.date)}</span><span data-pos></span></div>
+    <div class="prow" aria-hidden="true">${d.entries.map(() => '<i></i>').join('')}</div>
     ${d.entries.map((e, ei) => {
       const info = ex.get(e.exId) || {};
       return `<div class="card" data-card="${ei}">
-        <div class="ex-head"><div class="ex-name">${esc(e.name)}</div>
-          ${isBarbell(e.exId, e.name) ? `<button class="btn sm info-btn" data-act="plates" data-e="${ei}" aria-label="Dischi da caricare">ⓘ Dischi</button>` : ''}
-          ${e.prescr ? `<span class="pill acc">${esc(e.prescr)}</span>` : ''}</div>
+        <div class="ex-head"><div class="ex-name">${esc(e.name)}${e.prescr ? `<div class="goal">${esc(e.prescr)}</div>` : ''}</div>
+          ${isBarbell(e.exId, e.name) ? `<button class="btn sm info-btn" data-act="plates" data-e="${ei}" aria-label="Dischi da caricare">Dischi</button>` : ''}</div>
         ${info.target ? `<div class="muted small">${esc(info.target)}</div>` : ''}
         ${lastHTML(e.exId, { program: d.program, id: d.workoutId, name: d.workoutName }, d.id)}
         ${e.technique || e.notes ? `<div class="small">${e.technique ? `<span class="pill">${esc(e.technique)}</span> ` : ''}${e.notes ? `<span class="muted">${esc(e.notes)}</span>` : ''}</div>` : ''}
@@ -523,9 +569,10 @@ function renderSession() {
     }).join('')}
     <div class="sticky-actions col">
       <div class="row timer" data-timer-box>${timersHTML(d)}</div>
-      <div class="row"><button class="btn danger" data-act="cancel">Annulla</button>
-      <button class="btn primary grow" data-act="finish">Termina e salva</button></div>
-    </div>`;
+    </div>
+    <div class="row end-actions"><button class="btn danger" data-act="cancel">Annulla</button>
+      <button class="btn primary grow" data-act="finish">Termina e salva</button></div>`;
+  markNow(d);
 
   $view.oninput = (ev) => {
     const t = ev.target;
@@ -533,6 +580,7 @@ function renderSession() {
       const row = t.closest('.set-row');
       const s = d.entries[+row.dataset.e].sets[+row.dataset.s];
       setField(s, t);
+      if (d.cur !== +row.dataset.e) { d.cur = +row.dataset.e; markNow(d); }
       saveDraftSoon();
     } else if (t.dataset.act === 'note') {
       d.entries[+t.dataset.e].note = t.value; saveDraftSoon();
@@ -567,6 +615,7 @@ function renderSession() {
         });
       }
       row.classList.toggle('done', s.done);
+      d.cur = +row.dataset.e; markNow(d);
       // serie fatta: il recupero riparte da zero
       if (s.done) { d.rest = { acc: 0, since: Date.now() }; refreshTimers(d); }
       saveDraftSoon();
@@ -649,7 +698,7 @@ function renderProgress() {
   }
   nameB.forEach(([a, b], k) => { withHist.set(k, `${a} (A)`); withHist.set(k + '::B', b === 'Secondo esercizio' ? `${a} – secondo esercizio (B)` : `${b} (B)`); });
   if (!withHist.size) {
-    $view.innerHTML = `<div class="empty"><div class="big">📈</div><p>Ancora nessun dato. Registra un allenamento o importa lo storico.</p></div>`;
+    $view.innerHTML = `<div class="empty"><div class="big">${tabIcon('progress')}</div><p>Ancora nessun dato. Registra un allenamento o importa lo storico.</p></div>`;
     return;
   }
   const list = [...withHist].sort((a, b) => a[1].localeCompare(b[1], 'it'));
@@ -679,6 +728,8 @@ function renderProgress() {
   const volPts = rows.map(({ s, e }) => ({ x: new Date(s.date + 'T12:00:00'), y: entryVolume(e, entryType(s, e)) })).filter((p) => p.y > 0);
   const confirmed = rows.map(({ e }) => entryMax(e, true)).filter(Number.isFinite);
   const best = confirmed.length ? Math.max(...confirmed) : null;
+  const first = rows.find(({ e }) => Number.isFinite(entryMax(e, true)));
+  const gain = first ? best - entryMax(first.e, true) : 0; // miglioramento dalla prima volta con un peso certo
   const hasEst = rows.some(({ e }) => e.sets.some((x) => x.est));
   const lastVol = volPts.length ? volPts[volPts.length - 1].y : null;
 
@@ -689,11 +740,10 @@ function renderProgress() {
     <select class="field" data-act="pp"><option value="all">Tutti i programmi (${progs.length})</option>${progs.map((k) =>
       `<option value="${esc(k)}" ${k === state.progressProg ? 'selected' : ''}>${esc(k || 'Senza programma')}</option>`).join('')}</select>` : ''}
     <div style="height:12px"></div>
-    <div class="stats">
-      <div class="stat"><div class="v">${fmtKg(best)}</div><div class="k">record kg</div></div>
-      <div class="stat"><div class="v">${rows.length}</div><div class="k">sessioni</div></div>
-      <div class="stat"><div class="v">${lastVol != null ? fmtKg(lastVol) : '–'}</div><div class="k">ultimo volume</div></div>
-    </div>
+    <div class="rec"><div class="muted">Record</div>
+      <div class="n">${fmtKg(best)}${best != null ? ' <small>kg</small>' : ''}</div>
+      ${gain > 0 ? `<div class="up">+${fmtKg(gain)} kg dal ${shortDate(first.s.date)}/${first.s.date.slice(2, 4)}${first.s.program ? ` (${esc(progLabel(first.s.program))})` : ''}</div>` : ''}
+      <div class="muted small">${rows.length} ${rows.length === 1 ? 'sessione' : 'sessioni'}${lastVol != null ? ` · ultimo volume ${fmtKg(lastVol)} kg` : ''}</div></div>
     ${hasEst ? '<p class="small muted">~ peso stimato dalla scheda del coach: è nei grafici ma non nel record. Per confermarlo: Storico → Modifica.</p>' : ''}
     <h2>Peso massimo (kg)</h2>
     <div class="card"><div class="chart-wrap"><canvas id="cMax"></canvas></div></div>
@@ -719,7 +769,7 @@ window.addEventListener('resize', () => { if (state.tab === 'progress') renderPr
 function renderHistory() {
   if (state.edit) return renderEdit();
   if (!state.sessions.length) {
-    $view.innerHTML = `<div class="empty"><div class="big">🗓️</div><p>Nessun allenamento registrato.</p></div>`;
+    $view.innerHTML = `<div class="empty"><div class="big">${tabIcon('history')}</div><p>Nessun allenamento registrato.</p></div>`;
     return;
   }
   $view.innerHTML = state.sessions.map((s, i) => {
@@ -730,7 +780,7 @@ function renderHistory() {
     return `${head}<div class="card">
       <button class="sess-sum" data-open="${esc(s.id)}">
         <div><b>${esc(s.workoutName)}</b>${s.week ? ` <span class="muted">· sett. ${s.week}</span>` : ''}
-          <div class="muted small">${fmtDate(s.date)}${sessionSec(s) ? ` · ⏱ ${fmtDur(sessionSec(s))}` : ''} · ${s.entries.length} esercizi${vol ? ` · ${fmtKg(vol)} kg vol.` : ''}${s.imported ? (s.src ? ' · da Excel, modificata' : ' · da Excel') : ''}</div></div>
+          <div class="muted small">${fmtDate(s.date)}${sessionSec(s) ? ` · ⏱ ${fmtDur(sessionSec(s))}` : ''} · ${s.entries.length} ${s.entries.length === 1 ? 'esercizio' : 'esercizi'}${vol ? ` · ${fmtKg(vol)} kg vol.` : ''}${s.imported ? (s.src ? ' · da Excel, modificata' : ' · da Excel') : ''}</div></div>
         <span class="chev muted">${open ? '▾' : '▸'}</span></button>
       ${open ? `<div class="sess-detail">
         ${s.entries.map((e) => `<div class="ex"><b>${esc(e.name)}</b>${e.prescr ? ` <span class="pill">${esc(e.prescr)}</span>` : ''}

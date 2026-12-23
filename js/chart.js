@@ -81,7 +81,7 @@ function drawLineChart(canvas, points, { color = '#ff7a1a', unit = '', marks = [
   points.forEach((p, i) => (i ? ctx.lineTo(X(+p.x), Y(p.y)) : ctx.moveTo(X(+p.x), Y(p.y))));
   ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.stroke();
 
-  ctx.fillStyle = '#121418';
+  ctx.fillStyle = '#191c21';
   for (const p of points) {
     ctx.beginPath(); ctx.arc(X(+p.x), Y(p.y), 4, 0, Math.PI * 2);
     ctx.fill(); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();

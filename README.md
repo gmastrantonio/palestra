@@ -119,7 +119,9 @@ Se nella cella il peso manca, si usa quello della scheda o della colonna A e app
 
 ## Settimane fatte e da fare
 
-Nell'elenco dei giorni, i pallini mostrano le settimane del programma in uso: verdi quelle fatte, vuoti quelle da fare (es. 2/4 fatte).
+In alto nella schermata iniziale c'è **il prossimo allenamento**: il giorno rimasto più indietro, da avviare con **Inizia** (data di oggi). Per scegliere un altro giorno, settimana o data, tocca il giorno nell'elenco.
+Per cambiare programma tocca il suo nome in alto a destra.
+Nell'elenco dei giorni, le tacche mostrano le settimane del programma in uso: verdi quelle fatte, grigie quelle da fare.
 Toccando un giorno, ogni settimana riporta ✓ e la data se è fatta, oppure *da fare*.
 
 ## Più programmi (N°1, N°2, … N°15)
