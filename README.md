@@ -83,11 +83,11 @@ Si basano sull'orario: restano giusti anche con lo schermo bloccato o chiudendo 
 
 ## Dischi per il bilanciere
 
-Negli esercizi con il bilanciere c'è il pulsante **ⓘ Dischi**: apre un riquadro con i dischi da caricare per lato per il peso di ogni serie, e un campo per calcolare un altro peso.
+Negli esercizi con il bilanciere c'è il pulsante **Dischi**: apre un riquadro con i dischi da caricare per lato per il peso di ogni serie, e un campo per calcolare un altro peso.
 
 - La prima volta chiede quanto pesa il bilanciere di quell'esercizio (20, 15, 10 kg o un altro peso) e lo ricorda; si cambia con **cambia** nel riquadro.
-- Dischi disponibili: 2,5 · 5 · 10 · 20 kg e solo due da 25 kg (uno per lato). Il calcolo usa il minor numero di dischi.
-- Se il peso non si fa esatto, arrotonda al peso più vicino che si può caricare (a metà strada, per eccesso) e lo dice.
+- **Dischi della palestra**: da **Dati**, o da **modifica** nel riquadro, scegli quali dischi ci sono e quanti (2, 4, 6 o tanti, contando i due lati), e puoi aggiungere altri pesi. Il calcolo usa solo quelli, col minor numero di dischi. All'inizio: 2,5 · 5 · 10 · 20 kg e solo due da 25 kg. Entrano nel backup (foglio *Dischi*).
+- Se il peso non si fa esatto, arrotonda al peso più vicino che si può caricare (a metà strada, per eccesso) e lo dice; se supera tutti i dischi, indica il massimo.
 
 Gli esercizi con il bilanciere sono riconosciuti dal nome (panca, squat, stacco, military, rematore, “bilanciere”…; non quelli con manubri, cavi o macchine).
 Per cambiarlo su un esercizio: **Note ed esecuzione** → *Esercizio con bilanciere*.

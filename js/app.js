@@ -20,7 +20,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const fmtDate = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
 const toNum = (s) => { const n = parseFloat(String(s).replace(',', '.')); return Number.isFinite(n) ? n : null; };
-const fmtKg = (n) => (n == null ? '–' : (Math.round(n * 10) / 10).toLocaleString('it-IT'));
+const fmtKg = (n) => (n == null ? '–' : (Math.round(n * 100) / 100).toLocaleString('it-IT'));
 const byDateDesc = (a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id));
 
 function toast(msg) {
@@ -67,6 +67,7 @@ async function loadAll() {
   state.workouts = p ? [...p.workouts].sort((a, b) => a.order - b.order) : [];
   state.coach = p?.coach ? { ...p.coach, program: p.id } : null;
   state.draft = (await DB.getMeta('draft')) || null;
+  state.plates = (await DB.getMeta('plates')) || Plates.DEFAULT;
   document.getElementById('programName').textContent = p ? p.name : '';
 }
 
@@ -416,14 +417,14 @@ async function setBarbell(e, on) {
 
 function barHTML(list) {
   return `<div class="bar"><span class="bar-end"></span>${list.map((p) =>
-    `<span class="plate p${String(p).replace('.', '_')}">${fmtKg(p)}</span>`).join('')}<span class="bar-sleeve"></span></div>`;
+    `<span class="plate p${String(p).replace('.', '_')}" style="--h:${Math.round(Math.min(70, 26 + p * 2))}px">${fmtKg(p)}</span>`).join('')}<span class="bar-sleeve"></span></div>`;
 }
 function platesHTML(total, bar) {
   if (total == null) return '<p class="muted small">Scrivi un peso.</p>';
-  const r = Plates.perSide(total, bar);
+  const r = Plates.perSide(total, bar, state.plates);
   if (!r) return `<p class="muted small">${fmtKg(total)} kg è meno del bilanciere (${fmtKg(bar)} kg).</p>`;
   const txt = r.list.length ? `Per lato: <b>${r.list.map(fmtKg).join(' + ')}</b>` : '<b>Solo bilanciere</b>';
-  return `${r.rounded ? `<p class="warn small">${fmtKg(total)} kg non si fa esatto: arrotondato a <b>${fmtKg(r.loaded)} kg</b>.</p>` : ''}
+  return `${r.rounded ? `<p class="warn small">${r.capped ? `Con i dischi della palestra si arriva al massimo a <b>${fmtKg(r.loaded)} kg</b>` : `${fmtKg(total)} kg non si fa esatto: arrotondato a <b>${fmtKg(r.loaded)} kg</b>`}.</p>` : ''}
     ${r.list.length ? barHTML(r.list) : ''}<p>${txt}</p>`;
 }
 
@@ -474,10 +475,53 @@ function openPlates(e, askBar = false) {
     <label class="lbl">Calcola un altro peso (kg)</label>
     <input class="field" inputmode="decimal" data-pl-in value="${groups[0] ? String(groups[0].w).replace('.', ',') : ''}" placeholder="es. 60">
     <div data-pl-out>${platesHTML(groups[0]?.w ?? null, bar)}</div>
-    <p class="muted small">Dischi: 2,5 · 5 · 10 · 20 kg e un solo 25 kg per lato.</p>
+    <p class="muted small">Dischi in palestra: ${esc(gymText())}. <button class="link" data-gym>modifica</button></p>
   </div>`;
   sheet.querySelector('[data-bar-change]').onclick = () => openPlates(e, true);
+  sheet.querySelector('[data-gym]').onclick = () => openGym(() => openPlates(e));
   sheet.querySelector('[data-pl-in]').oninput = (ev) => { sheet.querySelector('[data-pl-out]').innerHTML = platesHTML(toNum(ev.target.value), bar); };
+}
+
+// ---------- dischi disponibili in palestra ----------
+const gymText = () => state.plates.map((p) => fmtKg(p.kg) + (p.n != null ? ` (${p.n})` : '')).join(' · ') + (state.plates.length ? ' kg' : 'nessuno');
+const GYM_QTY = [[0, 'No'], [2, '2'], [4, '4'], [6, '6'], [null, 'Tanti']];
+
+// Elenco dei dischi: ogni tocco viene salvato subito. back = cosa riaprire alla fine
+function openGym(back) {
+  const sheet = document.getElementById('sheet');
+  const shown = new Set([...Plates.SIZES, ...state.plates.map((p) => p.kg)]); // un disco tolto resta in elenco finché non chiudi
+  const close = () => { sheet.hidden = true; sheet.innerHTML = ''; back?.(); };
+  const save = async (kg, n) => {
+    state.plates = [...state.plates.filter((p) => p.kg !== kg), ...(n === 0 ? [] : [{ kg, n }])].sort((a, b) => b.kg - a.kg);
+    await DB.setMeta('plates', state.plates);
+  };
+  const draw = () => {
+    const y = sheet.querySelector('.sheet-card')?.scrollTop || 0;
+    sheet.innerHTML = `<div class="sheet-card" role="dialog" aria-modal="true" aria-label="Dischi della palestra">
+      <div class="row"><div class="grow"><h3>Dischi della palestra</h3></div><button class="btn sm primary" data-close>Fatto</button></div>
+      <p class="muted small">Quanti ce ne sono in tutto, contando entrambi i lati del bilanciere.</p>
+      <div class="gym">${[...shown].sort((a, b) => b - a).map((kg) => {
+        const cur = state.plates.find((p) => p.kg === kg), n = cur ? cur.n : 0;
+        return `<div class="gym-row" role="group" aria-label="Dischi da ${fmtKg(kg)} kg"><b>${fmtKg(kg)} <small>kg</small></b><div class="seg">${GYM_QTY.map(([v, l]) =>
+          `<button data-kg="${kg}" data-n="${v}" class="${v === n ? 'on' : ''}" aria-pressed="${v === n}">${l}</button>`).join('')}</div></div>`;
+      }).join('')}</div>
+      <label class="lbl" for="gymNew">Aggiungi un altro disco (kg)</label>
+      <div class="row"><input class="field grow" id="gymNew" inputmode="decimal" placeholder="es. 0,5"><button class="btn" data-gym-add>Aggiungi</button></div></div>`;
+    sheet.querySelector('.sheet-card').scrollTop = y;
+  };
+  sheet.hidden = false;
+  sheet.onclick = async (ev) => {
+    if (ev.target === sheet || ev.target.closest('[data-close]')) return close();
+    const b = ev.target.closest('[data-kg]');
+    if (b) { await save(+b.dataset.kg, b.dataset.n === 'null' ? null : +b.dataset.n); draw(); return; }
+    if (ev.target.closest('[data-gym-add]')) {
+      const kg = Math.round((toNum(sheet.querySelector('#gymNew').value) || 0) * 100) / 100;
+      if (!(kg >= 0.25 && kg <= 50)) return toast('Scrivi un peso tra 0,25 e 50 kg');
+      if (!state.plates.some((p) => p.kg === kg)) await save(kg, null);
+      shown.add(kg); draw();
+    }
+  };
+  draw();
 }
 
 let saveTimer;
@@ -925,6 +969,10 @@ function renderData() {
       ${p ? previewHTML(p) : ''}
     </div>
 
+    <h2>Dischi della palestra</h2>
+    <div class="card row"><div class="grow small">${esc(gymText())}<div class="muted">Usati per calcolare i dischi da caricare.</div></div>
+      <button class="btn sm" data-act="gym">Modifica</button></div>
+
     <h2>Backup</h2>
     <div class="card stack">
       <p class="small muted">Esporta tutto (programmi, esercizi, storico) in un file Excel. Fallo ogni tanto e salvalo su File/iCloud: i dati restano solo su questo telefono.</p>
@@ -938,6 +986,7 @@ function renderData() {
 
   $view.querySelector('[data-act=file]').onchange = onFile;
   $view.querySelector('[data-act=export]').onclick = exportBackup;
+  $view.querySelector('[data-act=gym]').onclick = () => openGym(() => { const y = window.scrollY; renderData(); window.scrollTo(0, y); });
   $view.querySelector('[data-act=wipe]').onclick = wipeAll;
   $view.querySelectorAll('[data-use]').forEach((b) => (b.onclick = () => useProgram(b.dataset.use)));
   $view.querySelectorAll('[data-coach]').forEach((b) => (b.onclick = () => exportCoach(b.dataset.coach)));
@@ -1150,6 +1199,7 @@ async function applyImport() {
       });
       r.sessions.forEach((s) => t.objectStore('sessions').put(s));
       t.objectStore('meta').put({ key: 'program', value: r.program });
+      t.objectStore('meta').put({ key: 'plates', value: r.plates || state.plates }); // i backup vecchi non li hanno
     });
   } else {
     const exercises = new Map();
@@ -1191,7 +1241,7 @@ async function applyImport() {
 
 async function exportBackup() {
   const buf = Excel.buildBackup({
-    program: state.program, programs: state.programs, exercises: [...state.exercises.values()], sessions: state.sessions,
+    program: state.program, programs: state.programs, exercises: [...state.exercises.values()], sessions: state.sessions, plates: state.plates,
   });
   await shareFile(buf, `palestra-backup-${todayISO()}.xlsx`);
 }

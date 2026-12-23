@@ -294,7 +294,8 @@ const Excel = (() => {
       if (w) s.workoutId = w.id;
     }
     const list = [...programs.values()];
-    return { kind: 'backup', program: active || (list[0]?.id ?? ''), programs: list, exercises, workouts: list.flatMap((p) => p.workouts), sessions: [...smap.values()] };
+    const plates = wb.Sheets.Dischi && sheet('Dischi').map((r) => ({ kg: num(r['Disco (kg)']), n: /\d/.test(r['Quantità']) ? +r['Quantità'] : null })).filter((p) => p.kg > 0);
+    return { kind: 'backup', ...(plates ? { plates } : {}), program: active || (list[0]?.id ?? ''), programs: list, exercises, workouts: list.flatMap((p) => p.workouts), sessions: [...smap.values()] };
   }
 
   function toISODate(v) {
@@ -329,7 +330,7 @@ const Excel = (() => {
     return u8;
   }
 
-  function buildBackup({ program, programs, exercises, sessions }) {
+  function buildBackup({ program, programs, exercises, sessions, plates }) {
     const workouts = programs.flatMap((p) => p.workouts.map((w) => ({ ...w, program: p.id })));
     const wb = XLSX.utils.book_new();
     const add = (name, rows, cols) => {
@@ -351,6 +352,7 @@ const Excel = (() => {
     add('Esercizi', exercises.map((e) => ({ Esercizio: e.name, Target: e.target, Esecuzione: e.execution,
       Bilanciere: e.barbell == null ? '' : e.barbell ? 'sì' : 'no', 'Peso bilanciere (kg)': e.barWeight ?? '', Tipo: Combo.LABELS[e.combo] || '' })),
       ['Esercizio', 'Target', 'Esecuzione', 'Bilanciere', 'Peso bilanciere (kg)', 'Tipo']);
+    if (plates) add('Dischi', plates.map((p) => ({ 'Disco (kg)': p.kg, Quantità: p.n ?? 'tanti' })), ['Disco (kg)', 'Quantità']);
     add('Schede', workouts.flatMap((w) => w.items.map((it, i) => {
       const row = { Programma: w.program, 'ID scheda': w.id, Scheda: w.name, Ordine: i + 1, Esercizio: it.name };
       weekCols.forEach((c, k) => (row[c] = it.weeks[k] || ''));
