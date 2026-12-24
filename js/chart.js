@@ -32,7 +32,7 @@ function drawLineChart(canvas, points, { color = '#f5f6f4', unit = '', marks = [
   const Y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
 
   // griglia + etichette Y
-  ctx.strokeStyle = '#454a4d'; ctx.fillStyle = '#b9bec1'; ctx.lineWidth = 1;
+  ctx.strokeStyle = '#434c55'; ctx.fillStyle = '#b9bec1'; ctx.lineWidth = 1;
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
   for (let v = lo; v <= hi + 1e-9; v += step) {
     const y = Math.round(Y(v)) + 0.5;
@@ -73,13 +73,13 @@ function drawLineChart(canvas, points, { color = '#f5f6f4', unit = '', marks = [
   ctx.beginPath();
   points.forEach((p, i) => (i ? ctx.lineTo(X(+p.x), Y(p.y)) : ctx.moveTo(X(+p.x), Y(p.y))));
   ctx.lineTo(X(xs[xs.length - 1]), H - padB); ctx.lineTo(X(xs[0]), H - padB); ctx.closePath();
-  ctx.fillStyle = color + '12'; ctx.fill();
+  ctx.fillStyle = color + '24'; ctx.fill();
 
   ctx.beginPath();
   points.forEach((p, i) => (i ? ctx.lineTo(X(+p.x), Y(p.y)) : ctx.moveTo(X(+p.x), Y(p.y))));
   ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.stroke();
 
-  ctx.fillStyle = '#2c2f31';
+  ctx.fillStyle = '#262c33';
   // tanti punti: solo l'ultimo, altrimenti coprono la linea
   for (const p of points.length > 24 ? points.slice(-1) : points) {
     ctx.beginPath(); ctx.arc(X(+p.x), Y(p.y), 4, 0, Math.PI * 2);

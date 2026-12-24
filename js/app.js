@@ -20,7 +20,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const fmtDate = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
 const toNum = (s) => { const n = parseFloat(String(s).replace(',', '.')); return Number.isFinite(n) ? n : null; };
-const VERSION = 22; // come CACHE in sw.js
+const VERSION = 23; // come CACHE in sw.js
 const fmtKg = (n) => (n == null ? '–' : (Math.round(n * 100) / 100).toLocaleString('it-IT'));
 const byDateDesc = (a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id));
 
@@ -220,6 +220,7 @@ const TITLES = { train: 'Allenamento', progress: 'Progressi', history: 'Storico'
 const tabIcon = (tab) => document.querySelector(`.tabbar [data-tab=${tab}] .ico`).innerHTML;
 function go(tab) {
   state.tab = tab;
+  state.drawCharts = true; // i grafici si disegnano una volta, non a ogni ridisegno
   document.querySelectorAll('.tabbar button').forEach((b) => { b.classList.toggle('active', b.dataset.tab === tab); if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   render();
   window.scrollTo(0, 0);
@@ -272,7 +273,7 @@ function renderTrain() {
       <ul>${next.w.items.slice(0, LIM).map((it) => `<li><span>${esc(sentence(it.name))}</span> <b>${esc(it.weeks[next.week - 1] || '')}</b></li>`).join('')}
         ${next.w.items.length > LIM ? `<li><span>e altri ${next.w.items.length - LIM}</span></li>` : ''}</ul>
       <button class="go" data-act="go-next">Inizia l'allenamento</button></section>`
-    : `<section class="card"><h3>Programma completato</h3><p class="muted small" style="margin:6px 0 0">Hai fatto tutte le settimane. Puoi rifare un giorno dall'elenco, oppure importare il nuovo programma da Dati.</p></section>`;
+    : `<section class="card win"><h3>Programma completato</h3><p class="small" style="margin:6px 0 0">Hai fatto tutte le settimane. Puoi rifare un giorno dall'elenco, oppure importare il nuovo programma da Dati.</p></section>`;
   $view.innerHTML = `${hero}<h2 class="lst-h">Tutti i giorni</h2><div class="lst">${state.workouts.map((w) => {
     const last = state.sessions.find((s) => s.workoutName === w.name);
     const done = weeksDone(w), n = nWeeks(w);
@@ -409,7 +410,9 @@ function timersHTML(d) {
 }
 function refreshTimers(d) {
   const box = $view.querySelector('[data-timer-box]');
-  if (box) box.innerHTML = timersHTML(d);
+  if (!box) return;
+  box.innerHTML = timersHTML(d);
+  box.parentElement.classList.toggle('running', !!d.rest.since);
 }
 // timer complessivo nella barra in alto, visibile finché c'è un allenamento in corso
 function topClock() {
@@ -570,7 +573,9 @@ function openGym(back) {
   const sheet = document.getElementById('sheet');
   let from = null;
   new MutationObserver(() => {
-    if (!sheet.hidden && !from) { from = document.activeElement; sheet.querySelector('.sheet-card')?.focus({ preventScroll: true }); }
+    if (!sheet.hidden && !from) {
+      sheet.classList.add('in'); setTimeout(() => sheet.classList.remove('in'), 300); // si anima solo all'apertura
+      from = document.activeElement; sheet.querySelector('.sheet-card')?.focus({ preventScroll: true }); }
     else if (sheet.hidden && from) {
       // il tasto dei dischi può essere stato ridisegnato nel frattempo
       const back = from.isConnected ? from : $view.querySelector(`[data-act=plates][data-e="${from.dataset.e}"]`);
@@ -629,7 +634,7 @@ function markNow(d) {
   const cur = d.entries.length ? (d.cur ?? 0) % d.entries.length : 0;
   let now = left.indexOf(true, cur);
   if (now < 0) now = left.indexOf(true);
-  $view.querySelectorAll('.set-row.now').forEach((r) => r.classList.remove('now'));
+  $view.querySelectorAll('.set-row.now').forEach((r) => r.classList.remove('now', 'in'));
   if (now >= 0) $view.querySelector(`.set-row[data-e="${now}"][data-s="${d.entries[now].sets.findIndex((s) => !s.done)}"]`)?.classList.add('now');
   $view.querySelectorAll('.prow i').forEach((x, i) => { x.className = !left[i] ? 'ok' : i === now ? 'on' : ''; });
   $view.querySelector('[data-pos]').textContent = now >= 0 ? `Esercizio ${now + 1} di ${d.entries.length}` : 'Tutte le serie fatte';
@@ -667,7 +672,7 @@ function renderSession() {
         </details>
       </div>`;
     }).join('')}
-    <div class="sticky-actions col">
+    <div class="sticky-actions col${d.rest.since ? ' running' : ''}">
       <div class="row timer" data-timer-box>${timersHTML(d)}</div>
     </div>
     <div class="row end-actions"><button class="btn danger" data-act="cancel">Annulla</button>
@@ -717,7 +722,10 @@ function renderSession() {
         });
       }
       row.classList.toggle('done', s.done); b.setAttribute('aria-pressed', s.done);
-      d.cur = +row.dataset.e; markNow(d); refreshLoad(d.entries[d.cur]);
+      b.classList.toggle('pop', s.done);
+      d.cur = +row.dataset.e; markNow(d);
+      $view.querySelector('.set-row.now')?.classList.toggle('in', s.done); // la striscia passa alla serie dopo
+      refreshLoad(d.entries[d.cur]);
       // serie fatta: il recupero riparte da zero
       if (s.done) { d.rest = { acc: 0, since: Date.now() }; refreshTimers(d); }
       saveDraftSoon();
@@ -862,12 +870,14 @@ function renderProgress() {
     </tbody></table>${rows.length > ROWS && !state.allRows ? `<button class="btn block" data-act="all-rows" style="margin-top:12px">Mostra tutte (${rows.length})</button>` : ''}</div>`;
   const ar = $view.querySelector('[data-act=all-rows]');
   if (ar) ar.onclick = () => { const y = window.scrollY; state.allRows = true; renderProgress(); window.scrollTo(0, y); };
-  $view.querySelector('[data-act=ex]').onchange = (e) => { state.progressEx = e.target.value; state.allRows = false; renderProgress(); };
+  $view.querySelector('[data-act=ex]').onchange = (e) => { state.progressEx = e.target.value; state.allRows = false; state.drawCharts = true; renderProgress(); };
   const pp = $view.querySelector('[data-act=pp]');
-  if (pp) pp.onchange = () => { state.progressProg = pp.value; renderProgress(); };
+  if (pp) pp.onchange = () => { state.progressProg = pp.value; state.drawCharts = true; renderProgress(); };
   requestAnimationFrame(() => {
-    drawLineChart(document.getElementById('cMax'), maxPts, { color: '#f5f6f4', unit: ' kg', ...chartOpts });
-    drawLineChart(document.getElementById('cVol'), volPts, { color: '#b9bec1', ...chartOpts });
+    drawLineChart(document.getElementById('cMax'), maxPts, { color: '#ffc629', unit: ' kg', ...chartOpts });
+    drawLineChart(document.getElementById('cVol'), volPts, { color: '#7fa9ff', ...chartOpts });
+    if (state.drawCharts) $view.querySelectorAll('.chart-wrap canvas').forEach((c) => c.classList.add('draw'));
+    state.drawCharts = false;
   });
 }
 window.addEventListener('resize', () => { if (state.tab === 'progress') renderProgress(); });

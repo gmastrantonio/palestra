@@ -1,19 +1,21 @@
-/* Ghisa e magnesio: tutto è grigio ghisa, il bianco del gesso indica dove agire adesso,
-   il colore c'è solo sui dischi. Gli angoli tondi sono solo di ciò che si tocca. */
+/* Ghisa e colori dei dischi, ognuno con un solo significato:
+   giallo = da fare adesso, verde = fatto, blu = recupero, rosso = eliminare.
+   Gli angoli tondi sono solo di ciò che si tocca. */
 @font-face { font-family: Archivo; src: url(./fonts/archivo.woff2) format('woff2'); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
 :root {
-  --bg: #2c2f31;
-  --surface: #363a3c;
-  --surface2: #464b4e;
-  --line: #52585b;
-  --text: #f5f6f4;
-  --muted: #bfc4c7;
-  --accent: #f5f6f4;
+  --bg: #262c33;
+  --surface: #303840;
+  --surface2: #414b55;
+  --line: #4d5863;
+  --text: #f7f8f6;
+  --muted: #bcc6cf;
+  --accent: #ffc629;
   --accent-ink: #17191a;
-  --ink-2: #54595c;
-  --field-lit: #dfe2e0;
-  --steel: #9aa1a5;
-  --ok: #f5f6f4;
+  --ink-2: #54533f;
+  --field-lit: #ffe9a8;
+  --steel: #9aa5ae;
+  --ok: #4fd388;
+  --rest: #2b62d3;
   --danger: #ffa7a0;
   --radius: 10px;
   --tap: 52px;
@@ -130,7 +132,7 @@ details .info { font-size: 14px; color: var(--text); white-space: pre-wrap; }
 .set-row.done input { background: none; color: var(--muted); }
 .set-row.done .chk { background: none; color: var(--ok); }
 .set-row:not(.dbl).done input, .set-row:not(.dbl).done .chk { min-height: 44px; }
-/* la serie da fare è una striscia di gesso */
+/* la serie da fare è una striscia gialla */
 .set-row.now { background: var(--accent); color: var(--accent-ink); margin: 2px -14px; padding: 10px 14px; }
 .set-row.now .n, .set-row.now .tag { color: var(--accent-ink); }
 .set-row.now input { background: var(--field-lit); }
@@ -213,8 +215,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .top-clock .tv { color: var(--text); }
 /* settimane fatte / da fare */
 .wk-dots { display: flex; gap: 4px; flex: none; }
-/* tacche col gesso, una per settimana */
-.wk-dots i { width: 5px; height: 24px; background: #6a7073; }
+/* tacche, una per settimana */
+.wk-dots i { width: 5px; height: 24px; background: #66727d; }
 .wk-dots i.ok { background: var(--ok); }
 .seg.wk button { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; padding: 6px 2px; font-size: 18px; }
 .seg.wk small { font-size: 11px; font-weight: 500; }
@@ -299,8 +301,11 @@ input[type=date].field::-webkit-date-and-time-value { text-align: left; }
 .prog-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
 
 /* schermata iniziale: prossimo allenamento ed elenco dei giorni */
-.hero { padding: 2px 2px 6px; }
-.hero .k { color: var(--muted); }
+.hero { background: var(--accent); color: var(--accent-ink); margin: -4px -14px 0; padding: 18px 16px 20px; }
+.hero .bar-end, .hero .bar-sleeve { background: #59626a; }
+.hero .bar-end { border-right-color: #262c33; }
+.hero .plate.p15 { box-shadow: inset 0 0 0 2px var(--accent-ink); }
+.hero .k { font-weight: 500; }
 .hero .t { font-size: 34px; font-weight: 800; font-stretch: 118%; line-height: 1.08; margin: 2px 0 14px; text-wrap: balance; }
 .hero-load { margin: 0 0 18px; }
 .hero-load .kg { font-size: min(84px, 19vw); font-weight: 800; font-stretch: 125%; letter-spacing: -.04em; line-height: 1.12; font-variant-numeric: lining-nums; }
@@ -309,7 +314,9 @@ input[type=date].field::-webkit-date-and-time-value { text-align: left; }
 .hero ul { list-style: none; margin: 0; padding: 0; line-height: 1.3; }
 .hero li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; }
 .hero li b { text-align: right; flex: none; max-width: 55%; font-stretch: 112%; }
-.hero .go { margin-top: 14px; width: 100%; min-height: 58px; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); font-weight: 750; font-size: 18px; }
+.hero .go { margin-top: 14px; width: 100%; min-height: 58px; border: 0; border-radius: var(--radius); background: var(--accent-ink); color: #fff; font-weight: 750; font-size: 18px; }
+.hero .go:focus-visible { outline-color: var(--accent-ink); }
+.card.win { background: var(--ok); color: var(--accent-ink); margin-top: -4px; }
 .lst-h { font-size: 15px; color: var(--muted); margin: 24px 2px 10px; }
 .lst { background: var(--surface); margin: 0 -14px; }
 .lst .big-choice + .big-choice { border-top: 1px solid var(--line); }
@@ -363,11 +370,34 @@ input[type=date].field::-webkit-date-and-time-value { text-align: left; }
 .rp-btn::after { content: ''; position: absolute; left: 50%; top: 50%; width: 44px; height: 46px; transform: translate(-50%, -50%); }
 .topbar { padding-left: max(16px, calc(50% - 344px)); padding-right: max(16px, calc(50% - 344px)); }
 .tabbar { padding-left: max(0px, calc(50% - 360px)); padding-right: max(0px, calc(50% - 360px)); }
-/* il recupero parte da solo con la serie fatta: il suo tasto non deve competere con la striscia di gesso */
-.timer .btn.primary { background: var(--surface); color: var(--text); }
+/* il recupero parte da solo con la serie fatta: il suo tasto non deve competere con la striscia gialla */
+.timer .btn.primary { background: var(--rest); color: #fff; }
+.sticky-actions { transition: background-color .25s; }
+.sticky-actions.running { background: var(--rest); border-color: var(--rest); }
+.sticky-actions.running .tl, .sticky-actions.running .tv.rest { color: #fff; }
+.sticky-actions.running .btn { background: rgba(0,0,0,.28); color: #fff; }
 .ex-name { font-weight: 750; }
 .field::placeholder { color: var(--muted); opacity: 1; }
 @media (max-width: 350px) {
   .topbar h1 { font-size: 22px; font-stretch: 100%; }
   .set-row:not(.dbl) input { padding: 0 24px 0 2px; }
+}
+
+/* animazioni: brevi e solo in risposta a un tocco */
+.prow i { transition: background-color .25s; }
+.sess-sum .chev svg, .more-h svg { transition: transform .2s; }
+.btn, .hero .go { transition: transform .1s; }
+.hero .go:active { transform: scale(.98); }
+@media (prefers-reduced-motion: no-preference) {
+  .chk.pop { animation: pop .25s ease-out; }
+  .set-row.now.in { animation: scendi .22s ease-out; }
+  .sheet.in { animation: vela .18s ease-out; }
+  .sheet.in .sheet-card { animation: sale .22s cubic-bezier(.2,.8,.3,1); }
+  .toast { animation: vela .18s ease-out; }
+  canvas.draw { animation: traccia .6s ease-out; }
+  @keyframes pop { 50% { transform: scale(1.3); } }
+  @keyframes scendi { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+  @keyframes vela { from { opacity: 0; } }
+  @keyframes sale { from { translate: 0 40px; } }
+  @keyframes traccia { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 }
