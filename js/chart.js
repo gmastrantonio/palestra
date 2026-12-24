@@ -1,17 +1,17 @@
 // Grafico a linea minimale su <canvas> (nessuna libreria, funziona offline).
 // points: [{ x: Date, y: number }]
 // marks: [{ x: Date, label }] linee verticali tratteggiate (inizio di ogni programma)
-function drawLineChart(canvas, points, { color = '#f5f6f4', unit = '', marks = [] } = {}) {
+function drawLineChart(canvas, points, { color = '#2b62d3', unit = '', marks = [] } = {}) {
   const dpr = window.devicePixelRatio || 1;
   const W = canvas.clientWidth, H = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   const ctx = canvas.getContext('2d');
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, W, H);
-  ctx.font = '12px Archivo, system-ui, sans-serif';
+  ctx.font = '12px Rubik, system-ui, sans-serif';
 
   if (!points.length) {
-    ctx.fillStyle = '#b9bec1'; ctx.textAlign = 'center';
+    ctx.fillStyle = '#526278'; ctx.textAlign = 'center';
     ctx.fillText('Nessun dato', W / 2, H / 2);
     return;
   }
@@ -32,7 +32,7 @@ function drawLineChart(canvas, points, { color = '#f5f6f4', unit = '', marks = [
   const Y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
 
   // griglia + etichette Y
-  ctx.strokeStyle = '#434c55'; ctx.fillStyle = '#b9bec1'; ctx.lineWidth = 1;
+  ctx.strokeStyle = '#dde6f1'; ctx.fillStyle = '#526278'; ctx.lineWidth = 1;
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
   for (let v = lo; v <= hi + 1e-9; v += step) {
     const y = Math.round(Y(v)) + 0.5;
@@ -54,9 +54,9 @@ function drawLineChart(canvas, points, { color = '#f5f6f4', unit = '', marks = [
   // inizio dei programmi: linea tratteggiata + etichetta in alto (saltando quelle sovrapposte)
   if (marks.length) {
     ctx.save();
-    ctx.setLineDash([3, 4]); ctx.strokeStyle = '#6a7073'; ctx.lineWidth = 1;
-    ctx.fillStyle = '#b9bec1'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    ctx.font = '600 11px Archivo, system-ui, sans-serif';
+    ctx.setLineDash([3, 4]); ctx.strokeStyle = '#aebdd0'; ctx.lineWidth = 1;
+    ctx.fillStyle = '#526278'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.font = '600 11px Rubik, system-ui, sans-serif';
     let free = Infinity; // da destra: l'ultimo programma ha sempre l'etichetta
     for (const m of [...marks].reverse()) {
       const x = Math.round(X(+m.x)) + 0.5;
@@ -66,7 +66,7 @@ function drawLineChart(canvas, points, { color = '#f5f6f4', unit = '', marks = [
       if (tx + w < free - 4) { ctx.fillText(m.label, tx, 4); free = tx; }
     }
     ctx.restore();
-    ctx.font = '12px Archivo, system-ui, sans-serif';
+    ctx.font = '12px Rubik, system-ui, sans-serif';
   }
 
   // area + linea
@@ -79,7 +79,7 @@ function drawLineChart(canvas, points, { color = '#f5f6f4', unit = '', marks = [
   points.forEach((p, i) => (i ? ctx.lineTo(X(+p.x), Y(p.y)) : ctx.moveTo(X(+p.x), Y(p.y))));
   ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.stroke();
 
-  ctx.fillStyle = '#262c33';
+  ctx.fillStyle = '#ffffff';
   // tanti punti: solo l'ultimo, altrimenti coprono la linea
   for (const p of points.length > 24 ? points.slice(-1) : points) {
     ctx.beginPath(); ctx.arc(X(+p.x), Y(p.y), 4, 0, Math.PI * 2);
@@ -87,9 +87,9 @@ function drawLineChart(canvas, points, { color = '#f5f6f4', unit = '', marks = [
   }
   // valore dell'ultimo punto
   const last = points[points.length - 1];
-  ctx.fillStyle = '#f5f6f4'; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
-  ctx.font = '600 13px Archivo, system-ui, sans-serif';
-  ctx.fillText((Math.round(last.y * 10) / 10).toLocaleString('it-IT') + unit, Math.min(X(+last.x), W - padR), Y(last.y) - 8);
+  ctx.fillStyle = '#14233b'; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
+  ctx.font = '600 13px Rubik, system-ui, sans-serif';
+  ctx.fillText((Math.round(last.y * 100) / 100).toLocaleString('it-IT') + unit, Math.min(X(+last.x), W - padR), Y(last.y) - 8);
 }
 
 function niceStep(raw) {
