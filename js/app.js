@@ -20,7 +20,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const fmtDate = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
 const toNum = (s) => { const n = parseFloat(String(s).replace(',', '.')); return Number.isFinite(n) ? n : null; };
-const VERSION = 20; // come CACHE in sw.js
+const VERSION = 21; // come CACHE in sw.js
 const fmtKg = (n) => (n == null ? '–' : (Math.round(n * 100) / 100).toLocaleString('it-IT'));
 const byDateDesc = (a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id));
 
@@ -173,7 +173,7 @@ async function rememberType(program, workoutId, exId, type) {
   if (ex && type !== 'none') { ex.combo = type; await DB.put('exercises', ex); }
 }
 const typeSegHTML = (ei, type) => `<div class="seg types">${Object.entries(Combo.LABELS).map(([k, l]) =>
-  `<button data-act="type" data-e="${ei}" data-type="${k}" class="${k === type ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  `<button data-act="type" data-e="${ei}" data-type="${k}" aria-pressed="${k === type}" class="${k === type ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 const legendHTML = (e, type) => {
   if (type === 'super') { const n = Combo.names(e); return `<div class="small legend"><b class="tag a">A</b> ${esc(n[0])}<br><b class="tag b">B</b> ${esc(n[1])}</div>`; }
   if (type === 'rest') return '<div class="small legend muted">Rest pause: stesso peso. Dopo la serie, 10–20 secondi di pausa e altre ripetizioni, da scrivere nelle caselle sotto</div>';
@@ -220,7 +220,7 @@ const TITLES = { train: 'Allenamento', progress: 'Progressi', history: 'Storico'
 const tabIcon = (tab) => document.querySelector(`.tabbar [data-tab=${tab}] .ico`).innerHTML;
 function go(tab) {
   state.tab = tab;
-  document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.tabbar button').forEach((b) => { b.classList.toggle('active', b.dataset.tab === tab); if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   render();
   window.scrollTo(0, 0);
 }
@@ -228,6 +228,10 @@ document.querySelector('.tabbar').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-tab]');
   if (b) go(b.dataset.tab);
 });
+
+// schermate vuote: porta al passo successivo, importare la scheda o allenarsi
+const emptyBtn = () => `<button class="btn primary" data-goto="${state.workouts.length ? 'train' : 'data'}">${state.workouts.length ? 'Vai all\'allenamento' : 'Importa il programma Excel'}</button>`;
+const bindEmpty = () => { const b = $view.querySelector('[data-goto]'); b.onclick = () => go(b.dataset.goto); };
 
 function render() {
   $view.onclick = null; $view.oninput = null;
@@ -296,18 +300,18 @@ function renderPreStart() {
     <label class="lbl">Settimana del programma</label>
     <div class="seg wk">${Array.from({ length: weeks }, (_, k) => {
       const s = done.get(k + 1);
-      return `<button data-week="${k + 1}" class="${p.week === k + 1 ? 'on' : ''} ${s ? 'done' : ''}">${k + 1}
+      return `<button data-week="${k + 1}" aria-pressed="${p.week === k + 1}" class="${p.week === k + 1 ? 'on' : ''} ${s ? 'done' : ''}">${k + 1}
         <small>${s ? '✓ ' + shortDate(s.date) : 'da fare'}</small></button>`;
     }).join('')}</div>
     ${done.has(p.week) ? `<p class="muted small">Settimana ${p.week} già fatta il ${fmtDate(done.get(p.week).date)}: puoi rifarla, verrà salvata come nuova sessione.</p>` : ''}
     <div style="height:12px"></div>
-    <label class="lbl">Data</label>
-    <input type="date" class="field" value="${p.date}" data-act="date">
+    <label class="lbl" for="preDate">Data</label>
+    <input type="date" id="preDate" class="field" value="${p.date}" data-act="date">
     <div style="height:14px"></div>
     <div class="card">${w.items.map((it) => {
       return `<div style="padding:6px 0"><b>${esc(it.name)}</b>
-        <div class="small"><span class="pill acc">${esc(it.weeks[p.week - 1] || '—')}</span>
-        ${lastHTML(it.exId, { ...w, program: state.program })}</div></div>`;
+        ${it.weeks[p.week - 1] ? `<div class="goal">${esc(it.weeks[p.week - 1])}</div>` : ''}
+        ${lastHTML(it.exId, { ...w, program: state.program })}</div>`;
     }).join('')}</div>
     <div style="height:14px"></div>
     <button class="btn primary block" data-act="start">Inizia allenamento</button>`;
@@ -441,17 +445,17 @@ function openPlates(e, askBar = false) {
   const bar = state.exercises.get(e.exId)?.barWeight;
   const close = () => { sheet.hidden = true; sheet.innerHTML = ''; };
   const head = (sub) => `<div class="row"><div class="grow"><h3>Dischi da caricare</h3><div class="muted small">${esc(e.name)}${sub}</div></div>
-      <button class="btn sm" data-close aria-label="Chiudi">✕</button></div>`;
+      <button class="btn sm" data-close aria-label="Chiudi">${svgIcon('M6 6l12 12M18 6L6 18')}</button></div>`;
   sheet.hidden = false;
   sheet.onclick = (ev) => { if (ev.target === sheet || ev.target.closest('[data-close]')) close(); };
 
   // la prima volta (o con "cambia") chiede quanto pesa il bilanciere di questo esercizio
   if (bar == null || askBar) {
-    sheet.innerHTML = `<div class="sheet-card" role="dialog" aria-modal="true" aria-label="Peso del bilanciere">${head('')}
+    sheet.innerHTML = `<div class="sheet-card" tabindex="-1" role="dialog" aria-modal="true" aria-label="Peso del bilanciere">${head('')}
       <p>Quanto pesa il bilanciere che usi per questo esercizio?</p>
       <div class="seg">${BAR_CHOICES.map((k) => `<button data-bar="${k}" class="${bar === k ? 'on' : ''}">${k} kg</button>`).join('')}</div>
       <label class="lbl">Altro peso (kg)</label>
-      <div class="row"><input class="field grow" inputmode="decimal" data-bar-in placeholder="es. 12,5" value="${bar != null && !BAR_CHOICES.includes(bar) ? String(bar).replace('.', ',') : ''}">
+      <div class="row"><input class="field grow" inputmode="decimal" data-bar-in aria-label="Altro peso del bilanciere in kg" placeholder="es. 12,5" value="${bar != null && !BAR_CHOICES.includes(bar) ? String(bar).replace('.', ',') : ''}">
       <button class="btn primary" data-bar-ok>Salva</button></div>
       <p class="muted small">Lo ricordo per questo esercizio; puoi cambiarlo quando vuoi.</p></div>`;
     const pick = async (kg) => { if (!(kg >= 0)) return toast('Scrivi il peso del bilanciere'); await saveBarWeight(e, kg); openPlates(e); };
@@ -468,14 +472,14 @@ function openPlates(e, askBar = false) {
     const g = groups[groups.length - 1];
     if (g && g.w === w && g.to === i - 1) g.to = i; else groups.push({ w, from: i, to: i });
   });
-  sheet.innerHTML = `<div class="sheet-card" role="dialog" aria-modal="true" aria-label="Dischi da caricare">
+  sheet.innerHTML = `<div class="sheet-card" tabindex="-1" role="dialog" aria-modal="true" aria-label="Dischi da caricare">
     ${head(` · bilanciere ${fmtKg(bar)} kg <button class="link" data-bar-change>cambia</button>`)}
     ${groups.map((g) => `<div class="pl-group"><div class="pl-title"><b>${fmtKg(g.w)} kg</b>
       <span class="muted small">serie ${g.from === g.to ? g.from + 1 : `${g.from + 1}–${g.to + 1}`}</span></div>${platesHTML(g.w, bar)}</div>`).join('')
       || '<p class="muted small">Nessun peso scritto nelle serie.</p>'}
     <label class="lbl">Calcola un altro peso (kg)</label>
-    <input class="field" inputmode="decimal" data-pl-in value="${groups[0] ? String(groups[0].w).replace('.', ',') : ''}" placeholder="es. 60">
-    <div data-pl-out>${platesHTML(groups[0]?.w ?? null, bar)}</div>
+    <input class="field" inputmode="decimal" data-pl-in aria-label="Calcola un altro peso in kg" placeholder="es. 60">
+    <div data-pl-out aria-live="polite"></div>
     <p class="muted small">Dischi in palestra: ${esc(gymText())}. <button class="link" data-gym>modifica</button></p>
   </div>`;
   sheet.querySelector('[data-bar-change]').onclick = () => openPlates(e, true);
@@ -498,7 +502,7 @@ function openGym(back) {
   };
   const draw = () => {
     const y = sheet.querySelector('.sheet-card')?.scrollTop || 0;
-    sheet.innerHTML = `<div class="sheet-card" role="dialog" aria-modal="true" aria-label="Dischi della palestra">
+    sheet.innerHTML = `<div class="sheet-card" tabindex="-1" role="dialog" aria-modal="true" aria-label="Dischi della palestra">
       <div class="row"><div class="grow"><h3>Dischi della palestra</h3></div><button class="btn sm primary" data-close>Fatto</button></div>
       <p class="muted small">Quanti ce ne sono in tutto, contando entrambi i lati del bilanciere.</p>
       <div class="gym">${[...shown].sort((a, b) => b - a).map((kg) => {
@@ -525,15 +529,26 @@ function openGym(back) {
   draw();
 }
 
+// riquadri dal basso: all'apertura il focus entra, Esc chiude, alla fine torna dov'era
+(() => {
+  const sheet = document.getElementById('sheet');
+  let from = null;
+  new MutationObserver(() => {
+    if (!sheet.hidden && !from) { from = document.activeElement; sheet.querySelector('.sheet-card')?.focus({ preventScroll: true }); }
+    else if (sheet.hidden && from) { if (from.isConnected) from.focus({ preventScroll: true }); from = null; }
+  }).observe(sheet, { attributes: true, attributeFilter: ['hidden'] });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) sheet.querySelector('[data-close]')?.click(); });
+})();
+
 let saveTimer;
 function saveDraftSoon() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => DB.setMeta('draft', state.draft), 300);
 }
 
-function inputsHTML(s, part) {
-  return `<div class="unit ${part === 'a' && s.est ? 'est' : ''}"><input inputmode="decimal" enterkeyhint="next" data-f="weight" data-p="${part}" value="${esc(s.weight)}" placeholder="peso"><span>kg</span></div>
-    <div class="unit"><input inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" data-f="reps" data-p="${part}" value="${esc(s.reps)}" placeholder="${esc(s.ph || 'rip')}"><span>rip</span></div>`;
+function inputsHTML(s, part, where = '') {
+  return `<div class="unit ${part === 'a' && s.est ? 'est' : ''}"><input inputmode="decimal" enterkeyhint="next" data-f="weight" data-p="${part}" aria-label="${where}peso in kg" value="${esc(s.weight)}" placeholder="peso"><span>kg</span></div>
+    <div class="unit"><input inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" data-f="reps" data-p="${part}" aria-label="${where}ripetizioni" value="${esc(s.reps)}" placeholder="${esc(s.ph || 'rip')}"><span>rip</span></div>`;
 }
 const DONE_BTN = '<button class="chk" data-act="done" aria-label="Serie fatta">✓</button>';
 // caselle delle riprese nel rest pause: m0 = b.reps, m1, m2… = b.more
@@ -552,17 +567,17 @@ function setRowHTML(ei, si, s, type, btn = DONE_BTN) {
   if (type === 'rest') {
     s.b ||= { weight: '', reps: '' }; s.b.more ||= [];
     return `<div class="set-row dbl ${s.done ? 'done' : ''}" data-e="${ei}" data-s="${si}"><div class="n">${si + 1}</div>
-      <div class="parts rp"><span></span>${inputsHTML(s, 'a')}${btn === DONE_BTN
+      <div class="parts rp"><span></span>${inputsHTML(s, 'a', `Serie ${si + 1}, `)}${btn === DONE_BTN
         ? `<button class="rp-btn" data-act="rp-pause" aria-label="Fai partire la pausa">${svgIcon('M12 8.5V13l2.5 2M9.5 2.5h5M12 5.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 0 0 0-15')}</button>` : '<b class="tag b">+</b>'}${minisHTML(s.b)}</div>${btn}</div>`;
   }
   if (Combo.isDouble(type)) {
     const [a, b] = type === 'super' ? ['A', 'B'] : ['1°', '2°'];
     return `<div class="set-row dbl ${s.done ? 'done' : ''}" data-e="${ei}" data-s="${si}"><div class="n">${si + 1}</div>
-      <div class="parts"><b class="tag a">${a}</b>${inputsHTML(s, 'a')}<b class="tag b">${b}</b>${inputsHTML(s.b ||= { weight: '', reps: '' }, 'b')}</div>${btn}</div>`;
+      <div class="parts"><b class="tag a">${a}</b>${inputsHTML(s, 'a', `Serie ${si + 1} ${a}, `)}<b class="tag b">${b}</b>${inputsHTML(s.b ||= { weight: '', reps: '' }, 'b', `Serie ${si + 1} ${b}, `)}</div>${btn}</div>`;
   }
   return `<div class="set-row ${s.done ? 'done' : ''}" data-e="${ei}" data-s="${si}">
     <div class="n">${si + 1}</div>
-    ${inputsHTML(s, 'a')}
+    ${inputsHTML(s, 'a', `Serie ${si + 1}, `)}
     ${btn}
   </div>`;
 }
@@ -604,7 +619,7 @@ function renderSession() {
           <button class="btn sm" data-act="rm" data-e="${ei}" ${e.sets.length <= 1 ? 'disabled' : ''}>− Serie</button>
         </div>
         <details><summary>Note ed esecuzione</summary>
-          <textarea class="field" data-act="note" data-e="${ei}" placeholder="Note su questo esercizio">${esc(e.note)}</textarea>
+          <textarea class="field" data-act="note" data-e="${ei}" aria-label="Note su questo esercizio" placeholder="Note su questo esercizio">${esc(e.note)}</textarea>
           ${e.combo === 'pair' ? '' : `<label class="lbl" style="margin-top:10px">Tipo di esercizio</label>${typeSegHTML(ei, e.combo || 'none')}`}
           <label class="check"><input type="checkbox" data-act="barbell" data-e="${ei}" ${isBarbell(e.exId, e.name) ? 'checked' : ''}> Esercizio con bilanciere (mostra i dischi)</label>
           ${info.execution ? `<p class="info">${esc(info.execution)}</p>` : ''}
@@ -659,7 +674,7 @@ function renderSession() {
           $view.querySelector(`.set-row[data-e="${row.dataset.e}"][data-s="${i}"] [data-f=weight][data-p=b]`).value = x.b.weight;
         });
       }
-      row.classList.toggle('done', s.done);
+      row.classList.toggle('done', s.done); b.setAttribute('aria-pressed', s.done);
       d.cur = +row.dataset.e; markNow(d);
       // serie fatta: il recupero riparte da zero
       if (s.done) { d.rest = { acc: 0, since: Date.now() }; refreshTimers(d); }
@@ -725,7 +740,7 @@ async function finishSession() {
       ...sessionDuration(d), note: '', entries };
     await DB.put('sessions', session);
     state.sessions.push(session); state.sessions.sort(byDateDesc);
-    toast('Allenamento salvato 💪');
+    toast('Allenamento salvato');
   }
   state.draft = null; await DB.delMeta('draft');
   state.openSession = d.id;
@@ -734,6 +749,7 @@ async function finishSession() {
 }
 
 // ---------- PROGRESSI ----------
+const ROWS = 10; // sessioni mostrate prima di "Mostra tutte"
 function renderProgress() {
   const withHist = new Map();
   // le superserie diventano due voci, una per esercizio: exId (A) e exId + '::B'
@@ -744,7 +760,8 @@ function renderProgress() {
   }
   nameB.forEach(([a, b], k) => { withHist.set(k, `${a} (A)`); withHist.set(k + '::B', b === 'Secondo esercizio' ? `${a} – secondo esercizio (B)` : `${b} (B)`); });
   if (!withHist.size) {
-    $view.innerHTML = `<div class="empty"><div class="big">${tabIcon('progress')}</div><p>Ancora nessun dato. Registra un allenamento o importa lo storico.</p></div>`;
+    $view.innerHTML = `<div class="empty"><div class="big">${tabIcon('progress')}</div><p>Qui vedrai record e grafici di ogni esercizio, dopo il primo allenamento.</p>${emptyBtn()}</div>`;
+    bindEmpty();
     return;
   }
   const list = [...withHist].sort((a, b) => a[1].localeCompare(b[1], 'it'));
@@ -781,27 +798,29 @@ function renderProgress() {
 
   $view.innerHTML = `
     <label class="lbl">Esercizio</label>
-    <select class="field" data-act="ex">${list.map(([k, n]) => `<option value="${esc(k)}" ${k === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+    <select class="field" data-act="ex" aria-label="Esercizio">${list.map(([k, n]) => `<option value="${esc(k)}" ${k === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
     ${progs.length > 1 ? `<div style="height:10px"></div><label class="lbl">Programma</label>
-    <select class="field" data-act="pp"><option value="all">Tutti i programmi (${progs.length})</option>${progs.map((k) =>
+    <select class="field" data-act="pp" aria-label="Programma"><option value="all">Tutti i programmi (${progs.length})</option>${progs.map((k) =>
       `<option value="${esc(k)}" ${k === state.progressProg ? 'selected' : ''}>${esc(k || 'Senza programma')}</option>`).join('')}</select>` : ''}
     <div style="height:12px"></div>
     <div class="rec"><div class="muted">Record</div>
-      <div class="n">${fmtKg(best)}${best != null ? ' <small>kg</small>' : ''}</div>
+      ${best != null ? `<div class="n">${fmtKg(best)} <small>kg</small></div>` : '<div class="none">Nessun peso confermato</div>'}
       ${gain > 0 ? `<div class="up">+${fmtKg(gain)} kg dal ${shortDate(first.s.date)}/${first.s.date.slice(2, 4)}${first.s.program ? ` (${esc(progLabel(first.s.program))})` : ''}</div>` : ''}
       <div class="muted small">${rows.length} ${rows.length === 1 ? 'sessione' : 'sessioni'}${lastVol != null ? ` · ultimo volume ${fmtKg(lastVol)} kg` : ''}</div></div>
     ${hasEst ? '<p class="small muted">~ peso stimato dalla scheda del coach: è nei grafici ma non nel record. Per confermarlo: Storico → Modifica.</p>' : ''}
     <h2>Peso massimo (kg)</h2>
-    <div class="card"><div class="chart-wrap"><canvas id="cMax"></canvas></div></div>
+    <div class="card"><div class="chart-wrap"><canvas id="cMax" role="img" aria-label="Grafico del peso massimo per sessione"></canvas></div></div>
     <h2>Volume (kg × ripetizioni)</h2>
-    <div class="card"><div class="chart-wrap"><canvas id="cVol"></canvas></div></div>
+    <div class="card"><div class="chart-wrap"><canvas id="cVol" role="img" aria-label="Grafico del volume per sessione"></canvas></div></div>
     <h2>Sessioni</h2>
     <div class="card"><table class="tbl"><thead><tr><th>Data</th><th>Progr.</th><th>Serie</th><th class="r">Max</th><th class="r">Vol.</th></tr></thead><tbody>
-      ${[...rows].reverse().map(({ s, e }) => `<tr><td>${new Date(s.date + 'T12:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit' })}</td>
+      ${[...rows].reverse().slice(0, state.allRows ? Infinity : ROWS).map(({ s, e }) => `<tr><td>${new Date(s.date + 'T12:00:00').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: '2-digit' })}</td>
         <td class="small muted">${esc(progLabel(s.program))}</td>
-        <td class="small">${esc(setsText(e.sets, entryType(s, e)))}</td><td class="r">${Number.isFinite(entryMax(e)) && entryMax(e) > entryMax(e, true) ? '~' : ''}${fmtKg(Number.isFinite(entryMax(e)) ? entryMax(e) : null)}</td><td class="r">${fmtKg(entryVolume(e, entryType(s, e)) || null)}</td></tr>`).join('')}
-    </tbody></table></div>`;
-  $view.querySelector('[data-act=ex]').onchange = (e) => { state.progressEx = e.target.value; renderProgress(); };
+        <td class="small">${esc(shortSets(e.sets, entryType(s, e)))}</td><td class="r">${Number.isFinite(entryMax(e)) && entryMax(e) > entryMax(e, true) ? '~' : ''}${fmtKg(Number.isFinite(entryMax(e)) ? entryMax(e) : null)}</td><td class="r">${fmtKg(entryVolume(e, entryType(s, e)) || null)}</td></tr>`).join('')}
+    </tbody></table>${rows.length > ROWS && !state.allRows ? `<button class="btn block" data-act="all-rows" style="margin-top:12px">Mostra tutte (${rows.length})</button>` : ''}</div>`;
+  const ar = $view.querySelector('[data-act=all-rows]');
+  if (ar) ar.onclick = () => { const y = window.scrollY; state.allRows = true; renderProgress(); window.scrollTo(0, y); };
+  $view.querySelector('[data-act=ex]').onchange = (e) => { state.progressEx = e.target.value; state.allRows = false; renderProgress(); };
   const pp = $view.querySelector('[data-act=pp]');
   if (pp) pp.onchange = () => { state.progressProg = pp.value; renderProgress(); };
   requestAnimationFrame(() => {
@@ -815,21 +834,22 @@ window.addEventListener('resize', () => { if (state.tab === 'progress') renderPr
 function renderHistory() {
   if (state.edit) return renderEdit();
   if (!state.sessions.length) {
-    $view.innerHTML = `<div class="empty"><div class="big">${tabIcon('history')}</div><p>Nessun allenamento registrato.</p></div>`;
+    $view.innerHTML = `<div class="empty"><div class="big">${tabIcon('history')}</div><p>Qui troverai gli allenamenti salvati.</p>${emptyBtn()}</div>`;
+    bindEmpty();
     return;
   }
   const sessHTML = (s) => {
     const vol = s.entries.reduce((v, e) => v + entryVolume(e, entryType(s, e)), 0);
     const open = state.openSession === s.id;
     return `<div class="card">
-      <button class="sess-sum" data-open="${esc(s.id)}">
+      <button class="sess-sum" data-open="${esc(s.id)}" aria-expanded="${open}">
         <div><b>${esc(s.workoutName)}</b>${s.week ? ` <span class="muted">· sett. ${s.week}</span>` : ''}
-          <div class="muted small">${fmtDate(s.date)}${sessionSec(s) ? ` · ⏱ ${fmtDur(sessionSec(s))}` : ''} · ${s.entries.length} ${s.entries.length === 1 ? 'esercizio' : 'esercizi'}${vol ? ` · ${fmtKg(vol)} kg vol.` : ''}${s.imported ? (s.src ? ' · da Excel, modificata' : ' · da Excel') : ''}</div></div>
-        <span class="chev muted">${open ? '▾' : '▸'}</span></button>
+          <div class="muted small">${fmtDate(s.date)}${sessionSec(s) ? ` · ${fmtDur(sessionSec(s))}` : ''} · ${s.entries.length} ${s.entries.length === 1 ? 'esercizio' : 'esercizi'}${vol ? ` · ${fmtKg(vol)} kg vol.` : ''}</div></div>
+        <span class="chev">${svgIcon('M7 10l5 5 5-5')}</span></button>
       ${open ? `<div class="sess-detail">
         ${s.entries.map((e) => `<div class="ex"><b>${esc(e.name)}</b>${e.prescr ? ` <span class="pill">${esc(e.prescr)}</span>` : ''}
           <div class="sets-txt">${esc(setsText(e.sets, entryType(s, e)))}${e.note ? ` — ${esc(e.note)}` : ''}</div></div>`).join('')}
-        ${s.program || sessionSec(s) ? `<p class="muted small">${esc(s.program || '')}${sessionSec(s) ? `${s.program ? ' · ' : ''}durata ${fmtDur(sessionSec(s))}` : ''}</p>` : ''}
+        <p class="muted small">${esc([s.program, s.imported && (s.src ? 'da Excel, modificata' : 'da Excel'), sessionSec(s) && 'durata ' + fmtDur(sessionSec(s))].filter(Boolean).join(' · '))}</p>
         <div class="row"><button class="btn sm primary" data-edit="${esc(s.id)}">Modifica</button>
         <button class="btn sm danger" data-del="${esc(s.id)}">Elimina sessione</button></div>
       </div>` : ''}
@@ -905,22 +925,22 @@ function closeEdit() {
 
 function renderEdit() {
   const d = state.edit, s = state.sessions.find((x) => x.id === d.id);
-  const trash = '<button class="chk" data-act="del-set" aria-label="Togli questa serie">🗑</button>';
+  const trash = `<button class="chk" data-act="del-set" aria-label="Togli questa serie">${svgIcon('M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10.3 11v5M13.7 11v5')}</button>`;
   $view.innerHTML = `
     <div class="card"><div class="row"><div class="grow"><h3>${esc(s.workoutName)}</h3>
       <div class="muted small">${esc(s.program || '')}${s.imported ? ' · da Excel' : ''}</div></div><span class="pill acc">modifica</span></div>
-      <label class="lbl" style="margin-top:10px">Data</label><input type="date" class="field" data-h="date" value="${esc(d.date)}">
-      <div class="two"><div><label class="lbl">Settimana</label><input class="field" inputmode="numeric" data-h="week" value="${esc(d.week)}" placeholder="–"></div>
-      <div><label class="lbl">Durata (min)</label><input class="field" inputmode="numeric" data-h="min" value="${esc(d.min)}" placeholder="–"></div></div></div>
+      <label class="lbl" style="margin-top:10px">Data</label><input type="date" class="field" data-h="date" aria-label="Data" value="${esc(d.date)}">
+      <div class="two"><div><label class="lbl">Settimana</label><input class="field" inputmode="numeric" data-h="week" aria-label="Settimana" value="${esc(d.week)}" placeholder="–"></div>
+      <div><label class="lbl">Durata (min)</label><input class="field" inputmode="numeric" data-h="min" aria-label="Durata in minuti" value="${esc(d.min)}" placeholder="–"></div></div></div>
     ${d.entries.map((e, ei) => `<div class="card" data-card="${ei}">
-      <div class="ex-head"><div class="ex-name">${esc(e.name)}</div>${e.prescr ? `<span class="pill acc">${esc(e.prescr)}</span>` : ''}</div>
+      <div class="ex-head"><div class="ex-name">${esc(e.name)}${e.prescr ? `<div class="goal">${esc(e.prescr)}</div>` : ''}</div></div>
       ${e.combo === 'pair' ? '<p class="small">Serie doppie, come 15(12): è una superserie, uno stripping o un rest pause?</p>' : '<label class="lbl" style="margin-top:8px">Tipo di esercizio</label>'}
       ${typeSegHTML(ei, e.combo)}
       ${legendHTML(e, e.combo)}
       <div class="sets">${e.sets.map((x, si) => setRowHTML(ei, si, x, e.combo, trash)).join('') || '<p class="muted small">Nessuna serie: salvando, l\'esercizio viene tolto da questa sessione.</p>'}</div>
       ${e.sets.some((x) => x.est) ? `<p class="small muted est-note">~ Pesi stimati dalla scheda: correggili, oppure</p><button class="btn sm" data-act="ok-est" data-e="${ei}">Conferma i pesi</button>` : ''}
       <div class="row" style="margin-top:10px"><button class="btn sm" data-act="add" data-e="${ei}">+ Serie</button></div>
-      <label class="lbl" style="margin-top:10px">Note</label><textarea class="field" data-act="note" data-e="${ei}">${esc(e.note)}</textarea>
+      <label class="lbl" style="margin-top:10px">Note</label><textarea class="field" data-act="note" data-e="${ei}" aria-label="Note su questo esercizio">${esc(e.note)}</textarea>
     </div>`).join('')}
     <div class="sticky-actions"><button class="btn" data-act="cancel">Annulla</button><button class="btn primary grow" data-act="save">Salva modifiche</button></div>`;
 
@@ -973,7 +993,7 @@ async function saveEdit() {
   state.sessions = state.sessions.map((x) => (x.id === s.id ? s : x)).sort(byDateDesc);
   state.openSession = s.id;
   closeEdit();
-  toast('Modifiche salvate ✅');
+  toast('Modifiche salvate');
 }
 
 // ---------- DATI ----------
@@ -992,9 +1012,7 @@ function renderData() {
 
     <h2>Importa da Excel</h2>
     <div class="card stack">
-      <p class="small muted">Carica i programmi del coach (foglio ALLENAMENTO con i blocchi GIORNO 1, 2, …): puoi selezionarne <b>più di uno insieme</b>
-      (sull'iPhone tocca <i>Seleziona</i> nel selettore). Ognuno resta salvato con il suo numero (N°1, N°2, …) e scegli tu quale usare.
-      Puoi caricare anche un backup esportato da questa app (da solo).</p>
+      <p class="small muted">Scegli uno o più programmi del coach (sull'iPhone tocca <b>Seleziona</b> per prenderne più di uno), oppure un backup di questa app.</p>
       <label class="btn primary block">Scegli file Excel<input type="file" multiple accept=".xlsx,.xls,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden data-act="file"></label>
       ${p ? previewHTML(p) : ''}
     </div>
@@ -1005,14 +1023,14 @@ function renderData() {
 
     <h2>Backup</h2>
     <div class="card stack">
-      <p class="small muted">Esporta tutto (programmi, esercizi, storico) in un file Excel. Fallo ogni tanto e salvalo su File/iCloud: i dati restano solo su questo telefono.</p>
-      <button class="btn block" data-act="export">Esporta in Excel</button>
+      <p class="small muted">I dati sono solo su questo telefono. Ogni tanto esporta programmi e storico in un file Excel e salvalo su File o iCloud.</p>
+      <button class="btn block" data-act="export">Esporta backup</button>
       <div class="muted small" id="persist"></div>
     </div>
 
-    <h2>Zona pericolosa</h2>
+    <h2>Cancella dati</h2>
     <div class="card"><button class="btn danger block" data-act="wipe">Cancella tutti i dati</button></div>
-    <p class="muted small" style="text-align:center;margin-top:18px">Palestra · versione ${VERSION} · dati salvati in locale (IndexedDB)</p>`;
+    <p class="muted small" style="text-align:center;margin-top:18px">Palestra · versione ${VERSION} · dati salvati solo su questo telefono</p>`;
 
   $view.querySelector('[data-act=file]').onchange = onFile;
   $view.querySelector('[data-act=export]').onclick = exportBackup;
@@ -1196,7 +1214,7 @@ function previewHTML(p) {
         <div class="small muted ellipsis">${esc(it.fileName)}</div>
         <div class="small muted">${r.workouts.length} schede${p.withHistory ? ` · ${ses} sessioni` : ''}${existing ? ' · <span style="color:var(--accent)">già caricato: aggiorno</span>' : ''}</div></div></div>
       ${p.withHistory && ses ? `<div class="row" style="margin-top:6px"><span class="small grow">Inizio <span class="muted">(${esc(it.how)})</span></span>
-        <input type="date" class="field date-sm" data-w1="${k}" value="${it.week1}"></div>` : ''}
+        <input type="date" class="field date-sm" data-w1="${k}" aria-label="Inizio ${esc(r.program)}" value="${it.week1}"></div>` : ''}
     </div>`;
   }).join('');
   return `<div class="card stack" style="background:var(--surface2)">
@@ -1258,7 +1276,7 @@ async function onFile(ev) {
 async function applyImport() {
   const p = state.pending;
   const ALL = ['exercises', 'programs', 'workouts', 'sessions', 'meta'];
-  let msg = 'Import completato ✅';
+  let msg = 'Importazione completata';
   if (p.kind === 'backup') {
     const r = p.result;
     if (!confirm('Sostituire tutti i dati con quelli del backup?')) return;
@@ -1303,7 +1321,7 @@ async function applyImport() {
       sessions.forEach((s) => t.objectStore('sessions').put(s));
       if (p.makeActive || !state.program) t.objectStore('meta').put({ key: 'program', value: newest.result.program });
     });
-    if (programs.length > 1) msg = `${programs.length} programmi importati ✅`;
+    if (programs.length > 1) msg = `${programs.length} programmi importati`;
   }
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   state.pending = null;
@@ -1354,7 +1372,7 @@ async function showPersist() {
   const el = document.getElementById('persist');
   if (!el || !navigator.storage?.persisted) return;
   const ok = await navigator.storage.persisted();
-  el.textContent = ok ? 'Archivio persistente attivo.' : 'Suggerimento: aggiungi l\'app alla schermata Home per evitare che iOS cancelli i dati.';
+  el.textContent = ok ? 'Il telefono non cancellerà questi dati da solo.' : 'Suggerimento: aggiungi l\'app alla schermata Home per evitare che iOS cancelli i dati.';
 }
 
 // ---------- avvio ----------

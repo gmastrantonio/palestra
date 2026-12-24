@@ -24,13 +24,13 @@
   <main id="view" class="view"></main>
 
   <nav class="tabbar">
-    <button data-tab="train" class="active"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12"/></svg></span>Allena</button>
+    <button data-tab="train" class="active" aria-current="page"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7v10M3 9.5v5M18 7v10M21 9.5v5M6 12h12"/></svg></span>Allena</button>
     <button data-tab="progress"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-6 4 4 8-9M15 6h6v6"/></svg></span>Progressi</button>
     <button data-tab="history"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></span>Storico</button>
     <button data-tab="data"><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M4 19.5h16"/></svg></span>Dati</button>
   </nav>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
   <div id="sheet" class="sheet" hidden></div>
 
   <script src="./vendor/xlsx.full.min.js"></script>
