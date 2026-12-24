@@ -49,7 +49,7 @@ I dati salvati non vengono toccati.
 
 ## Backup
 
-**Dati → Esporta in Excel** apre il foglio di condivisione: scegli "Salva su File".
+**Dati → Esporta backup** apre il foglio di condivisione: scegli "Salva su File".
 Il file ha i fogli `Programmi`, `Esercizi`, `Schede`, `Storico` (e `FileCoach`, con i file originali del coach)
 e si reimporta da **Dati → Scegli file Excel**
 (il ripristino sostituisce tutti i dati). Fallo ogni tanto: se elimini l'app dalla schermata Home,
@@ -75,7 +75,7 @@ formattazione, note, foglio ALIMENTAZIONE.
 Durante l'allenamento ci sono due cronometri:
 
 - **Allenamento**, nella barra in alto: parte da solo con **Inizia allenamento** e si ferma con **Termina e salva**.
-  È la durata salvata nello **Storico** (⏱ 52 min) e nel backup (colonna *Durata (min)* del foglio Storico).
+  È la durata salvata nello **Storico** (52 min) e nel backup (colonna *Durata (min)* del foglio Storico).
 - **Recupero**, nella barra in basso, per la pausa tra le serie: **▶** avvia, **⏸** mette in pausa, **↺** azzera.
   Quando segni una serie come fatta (✓) riparte da zero da solo.
 
@@ -100,7 +100,7 @@ Le ripetizioni scritte come `15(12)` sono serie doppie: 15 è la prima parte, 12
 - **Superserie**: due esercizi diversi, righe **A** e **B**. Nei Progressi sono due voci separate.
 - **Stripping** (drop set): stesso esercizio con il peso scalato, righe **1°** e **2°**. Il peso massimo conta solo la prima parte, il volume entrambe.
 
-- **Rest pause**: stesso esercizio e stesso peso; dopo la serie, 10–20 secondi di pausa e altre ripetizioni, di solito 2–3 volte. Le riprese vanno nelle caselle sotto la serie; **⏱** fa ripartire da zero il cronometro Recupero. Nell'Excel è `10(4-3)`: 10, poi 4, poi 3. Contano tutte nel volume.
+- **Rest pause**: stesso esercizio e stesso peso; dopo la serie, 10–20 secondi di pausa e altre ripetizioni, di solito 2–3 volte. Le riprese vanno nelle caselle sotto la serie; il tasto con il cronometro fa ripartire da zero il cronometro Recupero. Nell'Excel è `10(4-3)`: 10, poi 4, poi 3. Contano tutte nel volume.
 
 In superserie e stripping ogni parte ha il suo peso, con un solo ✓ per la serie. Il tipo si ricava da nome, tecnica e note del coach ("superserie", "superset", "SS", "stripping", "drop set", "rest pause", "RP", oppure "ESERCIZIO + ESERCIZIO"); se ci sono valori come `15(12)` ma il tipo non è chiaro, l'app lo chiede e lo ricorda. Si cambia in **Note ed esecuzione** → *Tipo di esercizio*.
 Nell'Excel del coach resta `15(12)`: il peso della seconda parte sta solo nell'app e nel backup. Per lo storico importato è vuoto (e fuori dal volume) finché non lo scrivi.

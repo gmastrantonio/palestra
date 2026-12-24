@@ -23,7 +23,7 @@ function drawLineChart(canvas, points, { color = '#ff7a1a', unit = '', marks = [
   lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
   const fmt = (v) => (step < 1 ? v.toFixed(1) : Math.round(v).toLocaleString('it-IT'));
   const padL = Math.max(...[lo, hi].map((v) => ctx.measureText(fmt(v)).width)) + 12;
-  const padR = 12, padT = marks.length ? 26 : 12, padB = 26;
+  const padR = 12, padT = marks.length ? 44 : 24, padB = 26;
 
   const xs = points.map((p) => +p.x);
   let x0 = Math.min(...xs), x1 = Math.max(...xs);
@@ -57,32 +57,31 @@ function drawLineChart(canvas, points, { color = '#ff7a1a', unit = '', marks = [
     ctx.setLineDash([3, 4]); ctx.strokeStyle = '#4b5260'; ctx.lineWidth = 1;
     ctx.fillStyle = '#9aa1ad'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     ctx.font = '600 11px -apple-system, system-ui, sans-serif';
-    let lastEnd = -Infinity;
-    for (const m of marks) {
+    let free = Infinity; // da destra: l'ultimo programma ha sempre l'etichetta
+    for (const m of [...marks].reverse()) {
       const x = Math.round(X(+m.x)) + 0.5;
       ctx.beginPath(); ctx.moveTo(x, 6); ctx.lineTo(x, H - padB); ctx.stroke();
       const w = ctx.measureText(m.label).width;
       const tx = Math.min(x + 3, W - padR - w);
-      if (tx > lastEnd + 4) { ctx.fillText(m.label, tx, 4); lastEnd = tx + w; }
+      if (tx + w < free - 4) { ctx.fillText(m.label, tx, 4); free = tx; }
     }
     ctx.restore();
     ctx.font = '12px -apple-system, system-ui, sans-serif';
   }
 
   // area + linea
-  const grad = ctx.createLinearGradient(0, padT, 0, H - padB);
-  grad.addColorStop(0, color + '55'); grad.addColorStop(1, color + '00');
   ctx.beginPath();
   points.forEach((p, i) => (i ? ctx.lineTo(X(+p.x), Y(p.y)) : ctx.moveTo(X(+p.x), Y(p.y))));
   ctx.lineTo(X(xs[xs.length - 1]), H - padB); ctx.lineTo(X(xs[0]), H - padB); ctx.closePath();
-  ctx.fillStyle = grad; ctx.fill();
+  ctx.fillStyle = color + '24'; ctx.fill();
 
   ctx.beginPath();
   points.forEach((p, i) => (i ? ctx.lineTo(X(+p.x), Y(p.y)) : ctx.moveTo(X(+p.x), Y(p.y))));
   ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.stroke();
 
   ctx.fillStyle = '#191c21';
-  for (const p of points) {
+  // tanti punti: solo l'ultimo, altrimenti coprono la linea
+  for (const p of points.length > 24 ? points.slice(-1) : points) {
     ctx.beginPath(); ctx.arc(X(+p.x), Y(p.y), 4, 0, Math.PI * 2);
     ctx.fill(); ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
   }
