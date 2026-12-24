@@ -20,7 +20,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const fmtDate = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
 const toNum = (s) => { const n = parseFloat(String(s).replace(',', '.')); return Number.isFinite(n) ? n : null; };
-const VERSION = 23; // come CACHE in sw.js
+const VERSION = 24; // come CACHE in sw.js
 const fmtKg = (n) => (n == null ? '–' : (Math.round(n * 100) / 100).toLocaleString('it-IT'));
 const byDateDesc = (a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id));
 
@@ -269,7 +269,7 @@ function renderTrain() {
   const load = next && nextLoad(next);
   const hero = next ? `<section class="hero">
       <div class="k">Il prossimo, settimana ${next.week}</div><div class="t">${esc(next.w.name)}</div>
-      ${load ? `<div class="hero-load"><div class="kg">${fmtKg(load.kg)}<small>kg</small></div><div class="k">${esc(sentence(load.name))}${load.r.rounded ? `, con i dischi della palestra ${fmtKg(load.r.loaded)} kg` : ''}</div>${barHTML(load.r.list)}</div>` : ''}
+      ${load ? `<div class="hero-load"><div class="kg">${fmtKg(load.kg)}<small>kg</small></div><div class="k">${esc(sentence(load.name))}${load.r.rounded ? `, con i tuoi dischi ${fmtKg(load.r.loaded)} kg` : ''}</div>${barHTML(load.r.list)}</div>` : ''}
       <ul>${next.w.items.slice(0, LIM).map((it) => `<li><span>${esc(sentence(it.name))}</span> <b>${esc(it.weeks[next.week - 1] || '')}</b></li>`).join('')}
         ${next.w.items.length > LIM ? `<li><span>e altri ${next.w.items.length - LIM}</span></li>` : ''}</ul>
       <button class="go" data-act="go-next">Inizia l'allenamento</button></section>`
@@ -874,8 +874,8 @@ function renderProgress() {
   const pp = $view.querySelector('[data-act=pp]');
   if (pp) pp.onchange = () => { state.progressProg = pp.value; state.drawCharts = true; renderProgress(); };
   requestAnimationFrame(() => {
-    drawLineChart(document.getElementById('cMax'), maxPts, { color: '#ffc629', unit: ' kg', ...chartOpts });
-    drawLineChart(document.getElementById('cVol'), volPts, { color: '#7fa9ff', ...chartOpts });
+    drawLineChart(document.getElementById('cMax'), maxPts, { color: '#2b62d3', unit: ' kg', ...chartOpts });
+    drawLineChart(document.getElementById('cVol'), volPts, { color: '#15995a', ...chartOpts });
     if (state.drawCharts) $view.querySelectorAll('.chart-wrap canvas').forEach((c) => c.classList.add('draw'));
     state.drawCharts = false;
   });
