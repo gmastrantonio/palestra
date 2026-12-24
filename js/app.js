@@ -20,7 +20,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const fmtDate = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' });
 const toNum = (s) => { const n = parseFloat(String(s).replace(',', '.')); return Number.isFinite(n) ? n : null; };
-const VERSION = 21; // come CACHE in sw.js
+const VERSION = 22; // come CACHE in sw.js
 const fmtKg = (n) => (n == null ? '–' : (Math.round(n * 100) / 100).toLocaleString('it-IT'));
 const byDateDesc = (a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id));
 
@@ -252,6 +252,7 @@ function progPicker() {
 }
 
 // ---------- ALLENA ----------
+const sentence = (n) => n.charAt(0) + n.slice(1).toLowerCase();
 function renderTrain() {
   if (state.draft) return renderSession();
   if (!state.workouts.length) {
@@ -264,11 +265,13 @@ function renderTrain() {
   const next = nextUp();
   const LIM = 7;
   const nItems = (w) => `${w.items.length} ${w.items.length === 1 ? 'esercizio' : 'esercizi'}`;
+  const load = next && nextLoad(next);
   const hero = next ? `<section class="hero">
-      <div class="k">Il prossimo · settimana ${next.week}</div><div class="t">${esc(next.w.name)}</div>
-      <ul>${next.w.items.slice(0, LIM).map((it) => `<li><span>${esc(it.name.charAt(0) + it.name.slice(1).toLowerCase())}</span> <b>${esc(it.weeks[next.week - 1] || '')}</b></li>`).join('')}
+      <div class="k">Il prossimo, settimana ${next.week}</div><div class="t">${esc(next.w.name)}</div>
+      ${load ? `<div class="hero-load"><div class="kg">${fmtKg(load.kg)}<small>kg</small></div><div class="k">${esc(sentence(load.name))}${load.r.rounded ? `, con i dischi della palestra ${fmtKg(load.r.loaded)} kg` : ''}</div>${barHTML(load.r.list)}</div>` : ''}
+      <ul>${next.w.items.slice(0, LIM).map((it) => `<li><span>${esc(sentence(it.name))}</span> <b>${esc(it.weeks[next.week - 1] || '')}</b></li>`).join('')}
         ${next.w.items.length > LIM ? `<li><span>e altri ${next.w.items.length - LIM}</span></li>` : ''}</ul>
-      <button class="go" data-act="go-next">Inizia</button></section>`
+      <button class="go" data-act="go-next">Inizia l'allenamento</button></section>`
     : `<section class="card"><h3>Programma completato</h3><p class="muted small" style="margin:6px 0 0">Hai fatto tutte le settimane. Puoi rifare un giorno dall'elenco, oppure importare il nuovo programma da Dati.</p></section>`;
   $view.innerHTML = `${hero}<h2 class="lst-h">Tutti i giorni</h2><div class="lst">${state.workouts.map((w) => {
     const last = state.sessions.find((s) => s.workoutName === w.name);
@@ -337,6 +340,22 @@ function draftB(ls, target = '') {
   return { weight: ls?.b?.weight != null ? String(ls.b.weight).replace('.', ',') : '', reps: '', ph: target || auto, auto, more: [], autos };
 }
 
+// Peso proposto per una serie: quello scritto dal coach per la settimana vince sull'ultima volta
+const planWeight = (it, pr, ls) => pr.weight ?? ls?.weight ?? it.refWeight;
+
+// Primo esercizio con bilanciere del prossimo allenamento, già caricato (se si sa quanto pesa il bilanciere)
+function nextLoad({ w, week }) {
+  for (const it of w.items) {
+    const bar = state.exercises.get(it.exId)?.barWeight;
+    if (bar == null || !isBarbell(it.exId, it.name)) continue;
+    const l = lastEntries(it.exId, { ...w, program: state.program });
+    const kg = planWeight(it, Excel.parsePrescr(it.weeks[week - 1] || ''), (l.own || l.other)?.entry.sets[0]);
+    const r = kg != null && Plates.perSide(kg, bar, state.plates);
+    if (r) return { name: it.name, kg, r };
+  }
+  return null;
+}
+
 async function startSession(w, week, date) {
   const entries = w.items.map((it) => {
     const prescr = it.weeks[week - 1] || it.weeks[it.weeks.length - 1] || '';
@@ -351,7 +370,7 @@ async function startSession(w, week, date) {
     const combo = itemType(it, state.program);
     const sets = Array.from({ length: n }, (_, i) => {
       const ls = lastSets[i] || lastSets[lastSets.length - 1];
-      const wt = pr.weight ?? ls?.weight ?? it.refWeight; // il peso scritto dal coach per la settimana vince sull'ultima volta
+      const wt = planWeight(it, pr, ls);
       // ph = segnaposto mostrato; auto = numero usato se si preme ✓ senza scrivere
       const auto = autoReps(ls, target);
       return { weight: wt != null ? String(wt).replace('.', ',') : '', reps: '', ph: target || auto, auto, done: false,
@@ -414,15 +433,30 @@ async function setBarbell(e, on) {
   const ex = { ...(state.exercises.get(e.exId) || { id: e.exId, name: e.name }), barbell: on };
   state.exercises.set(e.exId, ex);
   await DB.put('exercises', ex);
-  const card = $view.querySelector(`[data-card="${state.draft.entries.indexOf(e)}"] .ex-head`);
-  const btn = card.querySelector('[data-act=plates]');
-  if (on && !btn) card.querySelector('.ex-name').insertAdjacentHTML('afterend', `<button class="btn sm info-btn" data-act="plates" data-e="${state.draft.entries.indexOf(e)}" aria-label="Dischi da caricare">Dischi</button>`);
-  if (!on && btn) btn.remove();
+  refreshLoad(e);
+}
+
+// bilanciere carico per la serie da fare (o l'ultima, se sono tutte fatte); toccandolo si aprono i dettagli
+function loadHTML(e, ei) {
+  if (!isBarbell(e.exId, e.name)) return '';
+  const bar = state.exercises.get(e.exId)?.barWeight;
+  const kg = toNum((e.sets.find((s) => !s.done) || e.sets[e.sets.length - 1]).weight);
+  const r = bar != null && kg != null && Plates.perSide(kg, bar, state.plates);
+  const btn = (cls, html) => `<button class="${cls}" data-act="plates" data-e="${ei}" aria-label="Dischi da caricare${r ? `: ${fmtKg(r.loaded)} kg, per lato ${r.list.map(fmtKg).join(' + ') || 'nessun disco'}` : ''}">${html}</button>`;
+  if (!r) return btn('btn sm', bar == null ? 'Dischi: scegli il bilanciere' : 'Dischi');
+  return btn('load', `${barHTML(r.list)}<span class="load-t"><b>${r.list.map(fmtKg).join(' + ') || 'Solo bilanciere'}</b>${r.list.length ? ' per lato' : ''}${r.rounded ? `, fa ${fmtKg(r.loaded)} kg` : ''}</span>`);
+}
+function refreshLoad(e) {
+  const ei = state.draft?.entries.indexOf(e) ?? -1;
+  const box = $view.querySelector(`[data-load="${ei}"]`);
+  if (!box) return;
+  const html = loadHTML(e, ei);
+  if (box.dataset.h !== html) { box.dataset.h = html; box.innerHTML = html; }
 }
 
 function barHTML(list) {
-  return `<div class="bar"><span class="bar-end"></span>${list.map((p) =>
-    `<span class="plate p${String(p).replace('.', '_')}" style="--h:${Math.round(Math.min(70, 26 + p * 2))}px">${fmtKg(p)}</span>`).join('')}<span class="bar-sleeve"></span></div>`;
+  return `<div class="bar"><span class="bar-end"></span>${list.map((p, i) =>
+    `<span class="plate p${String(p).replace('.', '_')}" style="--i:${i};--h:${Math.round(Math.min(70, 26 + p * 2))}">${fmtKg(p)}</span>`).join('')}<span class="bar-sleeve"></span></div>`;
 }
 function platesHTML(total, bar) {
   if (total == null) return '<p class="muted small">Scrivi un peso.</p>';
@@ -438,6 +472,7 @@ async function saveBarWeight(e, kg) {
   const ex = { ...(state.exercises.get(e.exId) || { id: e.exId, name: e.name }), barWeight: kg };
   state.exercises.set(e.exId, ex);
   await DB.put('exercises', ex);
+  refreshLoad(e);
 }
 
 function openPlates(e, askBar = false) {
@@ -499,6 +534,7 @@ function openGym(back) {
   const save = async (kg, n) => {
     state.plates = [...state.plates.filter((p) => p.kg !== kg), ...(n === 0 ? [] : [{ kg, n }])].sort((a, b) => b.kg - a.kg);
     await DB.setMeta('plates', state.plates);
+    state.draft?.entries.forEach(refreshLoad);
   };
   const draw = () => {
     const y = sheet.querySelector('.sheet-card')?.scrollTop || 0;
@@ -535,7 +571,11 @@ function openGym(back) {
   let from = null;
   new MutationObserver(() => {
     if (!sheet.hidden && !from) { from = document.activeElement; sheet.querySelector('.sheet-card')?.focus({ preventScroll: true }); }
-    else if (sheet.hidden && from) { if (from.isConnected) from.focus({ preventScroll: true }); from = null; }
+    else if (sheet.hidden && from) {
+      // il tasto dei dischi può essere stato ridisegnato nel frattempo
+      const back = from.isConnected ? from : $view.querySelector(`[data-act=plates][data-e="${from.dataset.e}"]`);
+      back?.focus({ preventScroll: true }); from = null;
+    }
   }).observe(sheet, { attributes: true, attributeFilter: ['hidden'] });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) sheet.querySelector('[data-close]')?.click(); });
 })();
@@ -605,8 +645,8 @@ function renderSession() {
     ${d.entries.map((e, ei) => {
       const info = ex.get(e.exId) || {};
       return `<div class="card" data-card="${ei}">
-        <div class="ex-head"><div class="ex-name">${esc(e.name)}${e.prescr ? `<div class="goal">${esc(e.prescr)}</div>` : ''}</div>
-          ${isBarbell(e.exId, e.name) ? `<button class="btn sm info-btn" data-act="plates" data-e="${ei}" aria-label="Dischi da caricare">Dischi</button>` : ''}</div>
+        <div class="ex-head"><div class="ex-name">${esc(e.name)}${e.prescr ? `<div class="goal">${esc(e.prescr)}</div>` : ''}</div></div>
+        <div data-load="${ei}"></div>
         ${info.target ? `<div class="muted small">${esc(info.target)}</div>` : ''}
         ${lastHTML(e.exId, { program: d.program, id: d.workoutId, name: d.workoutName }, d.id)}
         ${e.technique || e.notes ? `<div class="small">${e.technique ? `<span class="pill">${esc(e.technique)}</span> ` : ''}${e.notes ? `<span class="muted">${esc(e.notes)}</span>` : ''}</div>` : ''}
@@ -633,6 +673,7 @@ function renderSession() {
     <div class="row end-actions"><button class="btn danger" data-act="cancel">Annulla</button>
       <button class="btn primary grow" data-act="finish">Termina e salva</button></div>`;
   markNow(d);
+  d.entries.forEach(refreshLoad);
 
   $view.oninput = (ev) => {
     const t = ev.target;
@@ -641,6 +682,7 @@ function renderSession() {
       const s = d.entries[+row.dataset.e].sets[+row.dataset.s];
       setField(s, t);
       if (d.cur !== +row.dataset.e) { d.cur = +row.dataset.e; markNow(d); }
+      if (t.dataset.f === 'weight') refreshLoad(d.entries[+row.dataset.e]);
       saveDraftSoon();
     } else if (t.dataset.act === 'note') {
       d.entries[+t.dataset.e].note = t.value; saveDraftSoon();
@@ -675,7 +717,7 @@ function renderSession() {
         });
       }
       row.classList.toggle('done', s.done); b.setAttribute('aria-pressed', s.done);
-      d.cur = +row.dataset.e; markNow(d);
+      d.cur = +row.dataset.e; markNow(d); refreshLoad(d.entries[d.cur]);
       // serie fatta: il recupero riparte da zero
       if (s.done) { d.rest = { acc: 0, since: Date.now() }; refreshTimers(d); }
       saveDraftSoon();
@@ -824,8 +866,8 @@ function renderProgress() {
   const pp = $view.querySelector('[data-act=pp]');
   if (pp) pp.onchange = () => { state.progressProg = pp.value; renderProgress(); };
   requestAnimationFrame(() => {
-    drawLineChart(document.getElementById('cMax'), maxPts, { color: '#ff7a1a', unit: ' kg', ...chartOpts });
-    drawLineChart(document.getElementById('cVol'), volPts, { color: '#4aa8ff', ...chartOpts });
+    drawLineChart(document.getElementById('cMax'), maxPts, { color: '#f5f6f4', unit: ' kg', ...chartOpts });
+    drawLineChart(document.getElementById('cVol'), volPts, { color: '#b9bec1', ...chartOpts });
   });
 }
 window.addEventListener('resize', () => { if (state.tab === 'progress') renderProgress(); });

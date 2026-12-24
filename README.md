@@ -83,7 +83,7 @@ Si basano sull'orario: restano giusti anche con lo schermo bloccato o chiudendo 
 
 ## Dischi per il bilanciere
 
-Negli esercizi con il bilanciere c'è il pulsante **Dischi**: apre un riquadro con i dischi da caricare per lato per il peso di ogni serie, e un campo per calcolare un altro peso.
+Negli esercizi con il bilanciere vedi il bilanciere già carico per la serie da fare (la prima volta scegli quanto pesa). Toccandolo si apre un riquadro con i dischi da caricare per lato per il peso di ogni serie, e un campo per calcolare un altro peso.
 
 - La prima volta chiede quanto pesa il bilanciere di quell'esercizio (20, 15, 10 kg o un altro peso) e lo ricorda; si cambia con **cambia** nel riquadro.
 - **Dischi della palestra**: da **Dati**, o da **modifica** nel riquadro, scegli quali dischi ci sono e quanti (2, 4, 6 o tanti, contando i due lati), e puoi aggiungere altri pesi. Il calcolo usa solo quelli, col minor numero di dischi. All'inizio: 2,5 · 5 · 10 · 20 kg e solo due da 25 kg. Entrano nel backup (foglio *Dischi*).

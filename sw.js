@@ -2,11 +2,12 @@
 // A ogni pubblicazione aumentare CACHE qui e VERSION in js/app.js (stesso numero).
 // Strategia "stale-while-revalidate": risponde subito dalla cache e, se c'è rete,
 // aggiorna la cache in background (al successivo avvio vedi la versione nuova).
-const CACHE = 'palestra-v21';
+const CACHE = 'palestra-v22';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './fonts/archivo.woff2',
   './manifest.webmanifest',
   './js/db.js',
   './js/excel.js',
